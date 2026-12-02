@@ -125,7 +125,7 @@ await ck('Overview: AC-wise completion, KPIs, per-day chart, forms received', as
   await admin.click('.row.click[data-ac="1"]'); has(await T(admin, '#main'), /Mallapura/);   // pending list expands
 });
 await ck('Habitations: 5 rows, Kannada renders, filters work, detail drawer opens', async () => {
-  await admin.click('button.tab[data-tab=habs]'); await waitFor(admin, () => document.querySelectorAll('tbody tr.click').length === 5);
+  await admin.click('button.tab[data-tab=master]'); await waitFor(admin, () => document.querySelectorAll('tbody tr.click').length === 5);
   has(await T(admin, '#main'), /ಹೊಸಹಳ್ಳಿ/);
   await admin.select('#fac', '2'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 2);
   await admin.select('#fac', ''); await admin.type('#q', 'ಹೊಸಹಳ್ಳಿ'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 1);
@@ -135,19 +135,34 @@ await ck('Habitations: 5 rows, Kannada renders, filters work, detail drawer open
   const dr = await T(admin, '.drawer'); has(dr, /ರಸ್ತೆ ಮತ್ತು ಕುಡಿಯುವ ನೀರಿನ ಸಮಸ್ಯೆ/); has(dr, /Lingayat/); has(dr, /BJP 45% · INC 25% · JD\(S\) 30%/); has(dr, /Roads/);
   await admin.click('.drawer [data-close]');
 });
-await ck('Politics: lean counts, constituency estimate, caste groups', async () => {
-  await admin.click('button.tab[data-tab=politics]'); await waitMain(admin, /BJP-leaning/);
-  const m = await T(admin, '#main'); has(m, /BJP-leaning\s*2/); has(m, /INC-leaning\s*1/); has(m, /Too close to call\s*1/); has(m, /Lingayat/); has(m, /Kuruba \/ Halumata/);
+await ck('Political Parties: lean counts, constituency estimate, positions, table', async () => {
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-leaning/);
+  const m = await T(admin, '#main'); has(m, /Political Parties/); has(m, /BJP-leaning\s*2/); has(m, /INC-leaning\s*1/); has(m, /Too close to call\s*1/); has(m, /Position recorded for each party/);
+  eq(await admin.$$eval('tbody tr.click', (r) => r.length), 5);
+  await admin.type('#ppq', 'Chikka'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 1);
 });
-await ck('Local issues: themes and Kannada issue text', async () => {
-  await admin.click('button.tab[data-tab=issues]'); await waitMain(admin, /What villages report/);
+await ck('Caste Demographics: lean by caste, mix by constituency, table and filters', async () => {
+  await admin.click('button.tab[data-tab=caste]'); await waitMain(admin, /Caste mix by constituency/);
+  const m = await T(admin, '#main'); has(m, /Caste Demographics & Dynamics/); has(m, /4 of 7 target habitations marked complete/); has(m, /How each caste group leans/); has(m, /Lingayat/); has(m, /Kuruba \/ Halumata/);
+  eq(await admin.$$eval('tbody tr.click', (r) => r.length), 5);
+  await admin.select('#cac', '2'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 2);
+  await admin.select('#cac', ''); await admin.select('#ccs', 'Lingayat'); eq(await admin.$$eval('tbody tr.click', (r) => r.length) >= 1, true, 'caste filter');
+  await admin.select('#ccs', '');
+});
+await ck('Hotspots & Influencers: coverage, table, contacts', async () => {
+  await admin.click('button.tab[data-tab=hot]'); await waitMain(admin, /What was recorded/);
+  const m = await T(admin, '#main'); has(m, /Hotspot & Influencer Details/); has(m, /Temples, deities, mathas/); has(m, /Contact entries/);
+  has(m, /ಆಂಜನೇಯ ದೇವಸ್ಥಾನ/);
+});
+await ck('CPS & Admin Issues: themes and Kannada issue text', async () => {
+  await admin.click('button.tab[data-tab=cps]'); await waitMain(admin, /What villages report/);
   const m = await T(admin, '#main'); has(m, /Roads/); has(m, /Drinking water/); has(m, /ಶಾಲೆ ಮತ್ತು ಆಸ್ಪತ್ರೆ ಬೇಕು/);
   await admin.select('#ith', 'Health'); eq(await admin.$$eval('#main .row.click', (r) => r.length), 1);
 });
-await ck('Contacts: valid mobile shown, unusable number flagged', async () => {
-  await admin.click('button.tab[data-tab=people]'); await waitMain(admin, /Contact entries/);
+await ck('Contacts (inside Hotspots & Influencers): valid mobile shown, unusable number flagged', async () => {
+  await admin.click('button.tab[data-tab=hot]'); await waitMain(admin, /Contact entries/);
   const m = await T(admin, '#main'); has(m, /9876543210/); has(m, /9845012345/); has(m, /1234567/); has(m, /ರಾಮಣ್ಣ/);
-  await admin.type('#pq', '9845'); eq(await admin.$$eval('tbody tr', (r) => r.length), 1);
+  await admin.type('#pq', '9845'); eq(await admin.$$eval('#contacts tbody tr', (r) => r.length), 1);
 });
 await ck('Data quality: fixes applied and items to fix at source', async () => {
   await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Needs fixing at the source/);
@@ -180,7 +195,7 @@ await ck('viewer has no upload / download / history controls', async () => {
   for (const s of ['#up', '#dl', '#hist']) eq(await visible(viewer, s), false, s + ' visible');
 });
 await ck('viewer can search, filter and open habitation details', async () => {
-  await viewer.click('button.tab[data-tab=habs]'); await waitFor(viewer, () => document.querySelectorAll('tbody tr.click').length === 5);
+  await viewer.click('button.tab[data-tab=master]'); await waitFor(viewer, () => document.querySelectorAll('tbody tr.click').length === 5);
   await viewer.type('#q', 'Chikka'); await viewer.click('tbody tr.click'); await waitFor(viewer, () => document.querySelector('.drawer')); has(await T(viewer, '.drawer'), /Chikkapura/); await viewer.click('.drawer [data-close]');
 });
 await ck('database refuses a viewer who calls the backend directly', async () => {
@@ -223,6 +238,16 @@ await ck('database failure mid-publish: upload marked failed, previous dataset s
 });
 await ck('history shows published, superseded and failed uploads', async () => {
   await admin.click('#hist'); await waitModal(admin, /failed/); const m = await T(admin, '#modal'); has(m, /published/); has(m, /superseded/); has(m, /simulated outage/); await closeModal(admin);
+});
+
+console.log('new workbook format');
+await ck('new-format workbook (Master - Final, flags in Top 30) uploads; section tabs follow the flags', async () => {
+  await upload(admin, 'newformat.xlsx'); await waitModal(admin, /5 habitations from/); await closeModal(admin);
+  await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /Section completion by constituency/);
+  has(await T(admin, '#main'), /4 with data in Master/);
+  await admin.click('button.tab[data-tab=caste]'); await waitMain(admin, /4 of 7 target habitations marked complete/);
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /3 of 7 target habitations marked complete/);
+  await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Marked complete, no Master row/);
 });
 
 console.log('sign out and security headers');

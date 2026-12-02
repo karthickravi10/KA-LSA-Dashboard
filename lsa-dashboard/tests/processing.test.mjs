@@ -24,7 +24,7 @@ const issue = (type) => d.issues.filter((i) => i.type === type);
 console.log('sheet detection and validation');
 t('all six sheets found, "Copy of Master" ignored', () => { assert.deepEqual(v.errors, []); assert.equal(v.sheets.master, 'Master'); assert.equal(v.sheets.top, 'Top 30 Habitations'); });
 t('missing sheets are reported by name', () => { const r = LSA.validateWorkbook(XLSX, load('missing_sheets.xlsx')); assert.equal(r.errors.length, 2); assert.match(r.errors.map((e) => e.sheet).join('|'), /Political Parties.*CPS & Admin Issues/); assert.match(r.errors[0].msg, /Sheets in this file/); });
-t('missing Master reported', () => { const r = LSA.validateWorkbook(XLSX, load('missing_master.xlsx')); assert.equal(r.errors[0].sheet, 'Master'); });
+t('missing Master reported', () => { const r = LSA.validateWorkbook(XLSX, load('missing_master.xlsx')); assert.match(r.errors[0].sheet, /^Master/); });
 t('renamed Habitation column reported', () => { const r = LSA.validateWorkbook(XLSX, load('renamed_columns.xlsx')); assert.ok(r.errors.some((e) => e.sheet === 'Master' && /Habitation/.test(e.msg))); });
 t('target sheet without Village header reported', () => { const r = LSA.validateWorkbook(XLSX, load('no_village_header.xlsx')); assert.ok(r.errors.some((e) => /Village/.test(e.msg))); });
 t('wrong workbook (no habitation matches the target list) rejected after cleaning', () => { const dd = LSA.cleanWorkbook(XLSX, load('wrong_workbook.xlsx'), {}); const r = LSA.validateDataset(dd); assert.ok(r.errors.some((e) => /wrong workbook/.test(e.msg))); });
@@ -90,6 +90,21 @@ t('cleaned Excel export has 4 sheets and keeps Kannada', () => {
 console.log('day 2 upload');
 const d2 = LSA.cleanWorkbook(XLSX, load('good_day2.xlsx'), { fileName: 'good_day2.xlsx' });
 t('day 2: new latest date, Mallapura completed, no missing-in-master', () => { assert.equal(d2.latest, '2026-12-02'); assert.equal(d2.records.length, 6); assert.equal(d2.targets.find((x) => x.village === 'Mallapura').status, 'Completed'); assert.equal(d2.issues.filter((i) => i.type === 'missing-in-master').length, 0); });
+
+console.log('new workbook format (Master - Final, section flags in Top 30)');
+const nf = load('newformat.xlsx');
+t('new format validates with no section sheets', () => assert.deepEqual(LSA.validateWorkbook(XLSX, nf).errors, []));
+const dn = LSA.cleanWorkbook(XLSX, nf, { fileName: 'newformat.xlsx' });
+const tg = (v) => dn.targets.find((x) => x.village === v);
+t('Master - Final is read as the master (5 records)', () => assert.equal(dn.records.length, 5));
+t('coverage comes from the Top 30 flags', () => { assert.deepEqual(dn.coverageSource, ['top-sheet-flag', 'top-sheet-flag', 'top-sheet-flag', 'top-sheet-flag']); assert.equal(tg('Hosahalli').status, 'Completed'); assert.equal(tg('Kudachi').status, 'In progress'); assert.equal(tg('Beta Nagar').status, 'Not started'); });
+t('per-section counts follow the flags', () => assert.deepEqual([dn.catCounts['Caste'], dn.catCounts['Parties'], dn.catCounts['Hotspots'], dn.catCounts['CPS & Admin']], [4, 3, 3, 3]));
+t('flagged habitation with no Master row is warned about', () => { assert.equal(tg('Mallapura').inMaster, false); assert.ok(dn.issues.some((i) => i.type === 'marked-complete-no-master' && i.hab === 'Mallapura')); });
+t('flag set but section empty in Master is noted', () => assert.ok(dn.issues.some((i) => i.type === 'marked-complete-section-empty' && i.hab === 'Kudachi')));
+t('data present but not flagged is noted', () => assert.ok(dn.issues.some((i) => i.type === 'data-not-marked-complete')));
+t('every record carries section presence', () => { assert.ok(dn.records.every((r) => r.sec && ['caste', 'parties', 'hot', 'cps'].every((k) => typeof r.sec[k] === 'boolean'))); assert.equal(dn.records.find((r) => r.hab === 'Hosahalli').sec.caste, true); });
+t('missing master in new format is reported', () => assert.match(LSA.validateWorkbook(XLSX, load('newformat_nomaster.xlsx')).errors[0].sheet, /^Master/));
+t('export has a "Row in Master" column', () => { const wb = LSA.buildExport(XLSX, dn); const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames.find((n) => /coverage/i.test(n))], { header: 1 }); assert.ok(rows[0].includes('Row in Master')); });
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

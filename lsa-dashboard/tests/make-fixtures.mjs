@@ -99,6 +99,24 @@ const R7 = row({
   ...castes([['Lingayat', 55, 'BJP'], ['Vokkaliga', 45, 'JD(S)']]), 'Approximate Population': 700, 'Major Administrative Issues': 'ಕೆರೆ ನೀರಾವರಿ ಬೇಕು',
 });
 save('good_day2.xlsx', workbook({ ...base, master: [R1, R2, R3, R4, R5, R6, R7], caste: [...caste1], parties: [...parties1, [1, 'Mallapura']], hotspot: [...hotspot1, [1, 'Mallapura']], cps: [...cps1, [1, 'Mallapura']] }));
+
+// New format (2026-12): "Master - Final" + hidden "Master Old" + Top 30 sheet with 1/0 section flags, no separate section sheets.
+function newFormat({ master, flags, masterName = 'Master - Final', withOld = true }) {
+  const wb = XLSX.utils.book_new();
+  const add = (name, aoa) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa, { cellDates: true }), name);
+  add('Summary', [['Summary'], ['AC', 'Done']]);
+  add(masterName, [HEAD, ...master]);
+  add('Top 30 Habitations', [['Top 30 habitations per AC'], ['Sl. No.', 'AC No', 'AC Name', 'Village', 'Total Voters',
+    'Caste Demographics & Dynamics', 'Political Parties', 'Hotspot & Influencer Details', 'CPS & Admin Issues', 'Task Status'],
+    ...TARGETS.map((t, i) => [i + 1, t[0], t[1], t[2], t[3], ...flags[i], null])]);
+  if (withOld) add('Master Old', [HEAD, ...master.slice(0, 1)]);
+  if (withOld) wb.Workbook = { Sheets: wb.SheetNames.map((n) => ({ name: n, Hidden: n === 'Master Old' ? 1 : 0 })) };
+  return wb;
+}
+// order follows TARGETS: Hosahalli, Kudachi, Mallapura, Chikkapura, Beta Nagar, ಹೊಸಹಳ್ಳಿ, Gamma Pete
+const FLAGS = [[1, 1, 1, 1], [1, 1, 1, 0], [1, 1, 1, 1], [1, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+save('newformat.xlsx', newFormat({ master: [R1, R2, R3, R4, R5, R6], flags: FLAGS }));
+save('newformat_nomaster.xlsx', (() => { const w = newFormat({ master: [R1], flags: FLAGS, masterName: 'Something else' }); return w; })());
 // Bad uploads
 save('missing_sheets.xlsx', workbook({ ...base, omit: ['Parties', 'CPS'] }));
 save('missing_master.xlsx', workbook({ ...base, omit: ['Master'] }));

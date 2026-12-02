@@ -182,7 +182,17 @@
     top: /^top\s*\d+\s*habitations/i,
   };
   function findSheet(wb, key) {
+    // NEW FORMAT: the master sheet may be called "Master - Final" (the hidden "Master Old" never matches)
+    if (key === 'master') { const fin = wb.SheetNames.find((n) => /^master\s*[-\u2013\u2014]\s*final$/i.test(n.trim())); if (fin) return fin; }
     return wb.SheetNames.find((n) => SHEET_NAMES[key].test(n.trim()));
+  }
+  // The four survey sections, in the order used everywhere: key, short label, column header in "Top 30 Habitations"
+  const SECTIONS = [['caste', 'Caste', 'Caste Demographics & Dynamics'], ['parties', 'Parties', 'Political Parties'], ['hotspot', 'Hotspots', 'Hotspot & Influencer Details'], ['cps', 'CPS & Admin', 'CPS & Admin Issues']];
+  const isFlag = (v) => v === true || num(v) === 1;
+  // does a cleaned record contain real (non-placeholder) answers for each section?
+  function sectionPresence(r) {
+    const any = (o) => Object.keys(o).some((k) => k !== 'themes' && k !== 'pop' && o[k] !== '' && o[k] != null);
+    return { caste: r.castes.some((c) => !c.sub && c.name), parties: any(r.parties), hot: any(r.hot), cps: any(r.cps) || r.cps.pop != null };
   }
   function readAOA(XLSX, wb, name, headerTest) {
     if (!name) return { headers: [], rows: [] };
@@ -216,17 +226,19 @@
 
     // --- target list (Top 30 per AC)
     const targets = [];
+    const flagCol = [-1, -1, -1, -1]; // columns in the target sheet holding the 1/0 completion flag of each section (new format)
     const acName = {};
     if (names.top) {
       const t = readAOA(XLSX, wb, names.top, (r) => r && r.some((c) => /^village$/i.test(String(c || '').trim())));
       const f = colFinder(t.headers);
       const iAC = f('AC No'), iACN = f('AC Name'), iV = f('Village'), iVot = f('Total Voters');
-      t.rows.forEach(({ r }) => {
+      SECTIONS.forEach(([, , lbl], ci) => { flagCol[ci] = f(lbl); });
+      t.rows.forEach(({ r }, ri) => {
         const ac = num(r[iAC]);
         if (ac == null || !clean(r[iV])) return;
         const nm = clean(r[iACN]);
         acName[ac] = acName[ac] || nm;
-        targets.push({ n: targets.length + 1, acNo: ac, ac: nm, village: clean(r[iV]), voters: num(r[iVot]), key: ac + '|' + keyHab(r[iV]) });
+        targets.push({ n: targets.length + 1, acNo: ac, ac: nm, village: clean(r[iV]), voters: num(r[iVot]), key: ac + '|' + keyHab(r[iV]), line: t.hi + ri + 2, fl: flagCol.map((c) => (c >= 0 ? isFlag(r[c]) : null)) });
       });
     }
     const targetKeys = new Map(targets.map((t) => [t.key, t]));
@@ -265,7 +277,7 @@
     catDefs.forEach(([k, label], ci) => {
       const sh = names[k];
       catCounts[label] = 0;
-      if (!sh) { issue('warn', 'sheet-missing', label, '', '', '', `Sheet for ${label} not found`); return; }
+      if (!sh) { if (flagCol[ci] < 0) issue('warn', 'sheet-missing', label, '', '', '', `Sheet for ${label} not found`); return; }
       const t = readAOA(XLSX, wb, sh, isRowHeader);
       const f = colFinder(t.headers);
       const iAC = f('AC No'), iH = f('Habitation', true);
@@ -281,7 +293,10 @@
       });
     });
     targets.forEach((t) => {
-      t.flags = covered[t.key] || [false, false, false, false];
+      const cov = covered[t.key] || [false, false, false, false];
+      // a section with its own sheet is counted from that sheet (original rule); otherwise from the flag in the target sheet
+      t.flags = catDefs.map(([k], ci) => (names[k] ? cov[ci] : !!(t.fl && t.fl[ci])));
+      delete t.fl;
       const n = t.flags.filter(Boolean).length;
       t.status = n === 4 ? 'Completed' : n === 0 ? 'Not started' : 'In progress';
     });
@@ -425,7 +440,30 @@
       merged.set(k, newer);
     });
     const records = [...merged.values()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.acNo - b.acNo);
-    records.forEach((r, i) => { r.id = i + 1; });
+    records.forEach((r, i) => { r.id = i + 1; r.sec = sectionPresence(r); });
+
+    // NEW FORMAT: when a section has no sheet of its own, its completion is the flag in the target sheet.
+    // Compare that flag with what Master actually contains and report any difference (nothing is hidden or invented).
+    const fromFlag = catDefs.map(([k], ci) => !names[k] && flagCol[ci] >= 0);
+    const recByKey = new Map(records.map((r) => [r.acNo + '|' + keyHab(r.hab), r]));
+    targets.forEach((t) => {
+      const r = recByKey.get(t.key);
+      t.inMaster = !!r;
+      t.evidence = r ? [r.sec.caste, r.sec.parties, r.sec.hot, r.sec.cps] : [false, false, false, false];
+    });
+    catDefs.forEach(([, label], ci) => { if (fromFlag[ci]) catCounts[label] = targets.filter((t) => t.flags[ci]).length; });
+    if (fromFlag.some(Boolean)) {
+      targets.forEach((t) => {
+        const marked = t.flags.some((x, ci) => x && fromFlag[ci]);
+        if (marked && !t.inMaster) issue('warn', 'marked-complete-no-master', names.top, t.line, t.ac, t.village, `"${t.village}" is marked complete in "${names.top}" but has no row in Master`);
+        else if (t.inMaster) {
+          const empty = catDefs.map(([, label], ci) => (fromFlag[ci] && t.flags[ci] && !t.evidence[ci] ? label : null)).filter(Boolean);
+          if (empty.length) issue('info', 'marked-complete-section-empty', names.top, t.line, t.ac, t.village, `Marked complete for ${empty.join(', ')} but Master has no answers for ${empty.length > 1 ? 'them' : 'it'}`);
+          const unmarked = catDefs.map(([, label], ci) => (fromFlag[ci] && !t.flags[ci] && t.evidence[ci] ? label : null)).filter(Boolean);
+          if (unmarked.length) issue('info', 'data-not-marked-complete', names.top, t.line, t.ac, t.village, `Master has answers for ${unmarked.join(', ')} but "${names.top}" does not mark ${unmarked.length > 1 ? 'them' : 'it'} complete`);
+        }
+      });
+    }
 
     // cross-sheet consistency
     const masterKeys = new Set(records.map((r) => r.acNo + '|' + keyHab(r.hab)));
@@ -448,6 +486,7 @@
     const dataset = {
       v: 1, builtAt: new Date().toISOString(), sourceName: opts.fileName || '', latest, firstDay,
       sheets: names, catCounts, rawRows: recs.length,
+      coverageSource: catDefs.map(([k], ci) => (names[k] ? 'sheet' : flagCol[ci] >= 0 ? 'top-sheet-flag' : 'none')),
       records,
       targets, acs: acList, issues, fixes,
     };
@@ -482,8 +521,8 @@
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Cleaned Master');
 
-    const cov = [['Sl. No.', 'AC No', 'AC Name', 'Village', 'Total Voters', 'Caste', 'Parties', 'Hotspots', 'CPS & Admin', 'Status']];
-    ds.targets.forEach((t) => cov.push([t.n, t.acNo, t.ac, t.village, t.voters, ...t.flags.map((x) => (x ? 1 : 0)), t.status]));
+    const cov = [['Sl. No.', 'AC No', 'AC Name', 'Village', 'Total Voters', 'Caste', 'Parties', 'Hotspots', 'CPS & Admin', 'Status', 'Row in Master']];
+    ds.targets.forEach((t) => cov.push([t.n, t.acNo, t.ac, t.village, t.voters, ...t.flags.map((x) => (x ? 1 : 0)), t.status, t.inMaster === undefined ? '' : (t.inMaster ? 'Yes' : 'No')]));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cov), 'Coverage Tracker');
 
     const inf = [['Date', 'AC', 'Habitation', 'Submitted by', 'Caste', 'Contact person (text)', 'Mobile', 'Unusable numbers']];
@@ -500,7 +539,7 @@
   // Does not touch the cleaning rules. It only reports problems that would make a
   // published dataset wrong or empty, so a bad workbook is rejected before anything is saved.
   const SHEET_LABEL = {
-    master: 'Master',
+    master: 'Master (or "Master - Final")',
     top: 'Top 30 Habitations (a sheet named "Top N Habitations")',
     caste: 'Caste Demographics & Dynamics',
     parties: 'Political Parties',
@@ -513,8 +552,15 @@
     const warn = (sheet, msg) => warnings.push({ sheet, msg });
     const found = {};
     Object.keys(SHEET_NAMES).forEach((k) => { found[k] = findSheet(wb, k); });
+    // NEW FORMAT: a section sheet is not needed when "Top 30 Habitations" has that section's 1/0 column
+    const topHdr = found.top ? readAOA(XLSX, wb, found.top, (r) => r && r.some((c) => /^village$/i.test(String(c || '').trim()))).headers : [];
+    const fTop = colFinder(topHdr);
+    const sectionKeys = ['caste', 'parties', 'hotspot', 'cps'];
     Object.keys(SHEET_LABEL).forEach((k) => {
-      if (!found[k]) err(SHEET_LABEL[k], 'Sheet not found. Sheets in this file: ' + (wb.SheetNames.join(', ') || '(none)') + '.');
+      if (found[k]) return;
+      const ci = sectionKeys.indexOf(k);
+      if (ci >= 0 && found.top && fTop(SECTIONS[ci][2]) >= 0) return;
+      err(SHEET_LABEL[k], 'Sheet not found' + (ci >= 0 ? ' (and "' + (found.top || 'Top 30 Habitations') + '" has no "' + SECTIONS[ci][2] + '" column either)' : '') + '. Sheets in this file: ' + (wb.SheetNames.join(', ') || '(none)') + '.');
     });
 
     const dataRows = (t, f, cols) => t.rows.filter(({ r }) => cols.every((c) => c >= 0 && clean(r[c]) !== '')).length;

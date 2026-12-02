@@ -50,6 +50,16 @@ submitted twice. To undo them, delete the two blocks marked `HOSTED-FIX 1` and `
 
 Neither changes a classification rule or a calculation; both make the merged record consistent with the data it already contains.
 
+## New workbook format and tabs (December 2026, requested change)
+* `processing.js`: reads **Master - Final** as the master sheet (also still "Master"); the four section sheets are optional; when the
+  Top 30 sheet has a column for a section, the 1/0 values in it set that section's completion. New outputs: `sec` per record,
+  `inMaster`/`evidence` per target, `coverageSource`, issues `marked-complete-no-master`, `marked-complete-section-empty`,
+  `data-not-marked-complete`, and a "Row in Master" column in the Coverage Tracker export. Every cleaning rule is unchanged.
+* `app.js`: the Habitations, Politics, Local issues and Contacts tabs became Master – Final, Political Parties, CPS & Admin Issues
+  and Hotspots & Influencers (the Contacts view is embedded in the latter); a Caste Demographics tab was added (the caste-lean card moved
+  there from Politics). Overview gained "Section completion by constituency". Existing view code was reused; new code is in the
+  block "the four survey sections".
+
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).
 * `phone-invalid` and similar counters count one per Master row, so a habitation submitted twice with the same bad number counts twice in "fixes applied" (the row-level notes are correct).

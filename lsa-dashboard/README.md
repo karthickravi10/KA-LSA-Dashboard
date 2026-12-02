@@ -38,7 +38,7 @@ lsa-dashboard/
 │   └── _headers                security headers + Content-Security-Policy for Cloudflare Pages
 ├── supabase/schema.sql         tables, RLS policies, publish function, storage bucket, realtime. Run once.
 ├── scripts/build.mjs           build step: copies public/ to dist/ and writes config.js from env vars
-├── wrangler.toml               Cloudflare Pages project settings
+├── wrangler.toml               Cloudflare deploy settings (assets directory = dist)
 ├── .env.example                the two variables to set
 ├── tests/                      test suites (see section 8)
 └── docs/                       CHANGES_TO_ORIGINAL.md, SMOKE_TEST.md
@@ -48,7 +48,7 @@ lsa-dashboard/
 
 | | Administrator | Viewer | Pending (new account) |
 |---|:--:|:--:|:--:|
-| See all six tabs, charts, filters, habitation details | ✔ | ✔ | ✘ |
+| See all the tabs, charts, filters, habitation details | ✔ | ✔ | ✘ |
 | Upload an Excel workbook (replaces the live dataset) | ✔ | ✘ | ✘ |
 | Download the cleaned Excel | ✔ | ✘ | ✘ |
 | View upload history | ✔ | ✘ | ✘ |
@@ -75,23 +75,29 @@ themselves; roles can only be changed from the Supabase SQL editor.
    * the **anon / publishable** key → this is `SUPABASE_ANON_KEY`
    * Do **not** copy the `service_role` / *secret* key anywhere.
 
-### B. Publish the site on Cloudflare Pages
-Option 1, from Git (recommended: every change you push redeploys)
-1. Put this folder in a GitHub/GitLab repository.
-2. Cloudflare dashboard → **Workers & Pages → Create → Pages → Connect to Git**, choose the repository.
-3. Build settings: **Framework preset** *None*; **Build command** `npm run build`; **Build output directory** `dist`.
-4. **Environment variables** (add to both *Production* and *Preview*): `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `NODE_VERSION` = `20`.
-5. **Save and Deploy.** You get an address like `https://lsa-habitation-dashboard.pages.dev`. Put it into the Supabase **Site URL** (step A4). Optionally add your own domain under *Custom domains*.
+### B. Publish the site on Cloudflare
+Cloudflare now offers two paths and the dashboard may show only the first. Either works.
 
-Option 2, direct upload from your computer
+**Option 1: Git-connected build (current "Workers" flow; no "output directory" field)**
+1. Put this folder in a GitHub/GitLab repository.
+2. Cloudflare dashboard → **Workers & Pages → Create application → Import a repository** and pick it.
+3. Project name `lsa-habitation-dashboard`. **Build command** `npm run build`. **Deploy command** `npx wrangler deploy`. Leave root directory blank. The output folder is set in `wrangler.toml` (`[assets] directory = "./dist"`), which is why there is no field for it.
+4. Under **Variables and secrets** for the *build* (shown on the creation page, or later at *Settings → Build → Variables and secrets*), add `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `NODE_VERSION` = `20`. They must be **build** variables, because the build writes them into the site; ordinary runtime variables are not seen by the build.
+5. **Save and deploy.** You get an address like `https://lsa-habitation-dashboard.<your-account>.workers.dev`. Put it into the Supabase **Site URL** and **Redirect URLs** (step A4). Add your own domain later under *Settings → Domains & Routes*.
+
+**Option 2: classic Pages project (has a "Build output directory" field)**
+On the Create application page look for the small link *"Looking to deploy Pages? Get started"*, choose **Connect to Git**, then: build command `npm run build`, **build output directory `dist`**, environment variables as in 4 above. Before using this option, delete `wrangler.toml` from the repository (or replace its contents with `name = "lsa-habitation-dashboard"` and `pages_build_output_dir = "dist"`), otherwise Cloudflare reads the Workers settings instead.
+
+**Option 3: no Git, deploy from your computer**
 ```
 cd lsa-dashboard
 SUPABASE_URL=https://xxxx.supabase.co SUPABASE_ANON_KEY=your-anon-key npm run build
-npx wrangler pages deploy dist --project-name lsa-habitation-dashboard
+npx wrangler deploy
 ```
-(Windows PowerShell: set `$env:SUPABASE_URL=...` and `$env:SUPABASE_ANON_KEY=...` first.)
+(Windows PowerShell: set `$env:SUPABASE_URL=...` and `$env:SUPABASE_ANON_KEY=...` first. `wrangler` will ask you to log in to Cloudflare the first time.)
 
-If you open the site and see **"Database not connected"**, the two variables were missing at build time. Set them and redeploy.
+If you open the site and see **"Database not connected"**, the two variables were missing at build time. Add them as build variables and redeploy.
+If the page loads but the security headers are missing (see DevTools → Network → the page → Response headers for `Content-Security-Policy`), the sign-in and data still work; the `_headers` file is an extra layer.
 
 ### C. Make the first administrator
 1. Supabase → **Authentication → Users → Add user → Create new user**. Enter the email and a password and tick **Auto Confirm User**.
@@ -105,7 +111,7 @@ If you open the site and see **"Database not connected"**, the two variables wer
 1. Sign in as the administrator. The page says *Upload the daily Excel to begin*.
 2. Click **Choose Excel file** (or drag the file onto the box). Later, use **Upload today's Excel** in the top bar.
 3. A progress window shows each step: reading, checking sheets and columns, cleaning, verifying, saving, switching the dashboard over.
-4. When it says **Upload complete**, all six tabs are filled in. Anyone who opens the link (and is allowed in) sees this data.
+4. When it says **Upload complete**, all the tabs are filled in. Anyone who opens the link (and is allowed in) sees this data.
 
 What happens if something is wrong: the window lists exactly what to fix (for example *Sheet not found: Political Parties*,
 *Required column missing or renamed: Habitation*), nothing is saved, and the previous data stays live. If the database fails
@@ -142,9 +148,9 @@ To see who has what: `select email, role from public.profiles order by role, ema
 ## 8. Tests
 | Suite | Command | What it covers |
 |---|---|---|
-| Data pipeline (42 checks) | `npm test` | sheet detection, validation messages, Kannada text, dates, duplicate merge, spelling match, coverage across the four forms, AC totals, percentages, caste names, party lean, phones, themes, JSON round trip, cleaned-Excel export; run under several time zones |
+| Data pipeline (52 checks) | `npm test` | sheet detection, validation messages, Kannada text, dates, duplicate merge, spelling match, coverage across the four forms, AC totals, percentages, caste names, party lean, phones, themes, JSON round trip, cleaned-Excel export; run under several time zones |
 | Database (55 checks) | `tests/sql/reset-db.sh` then `tests/sql/rls_test.sh` (needs a local Postgres) | roles, Row Level Security for anon / pending / viewer / admin, publish and rollback behaviour, retention, stale-upload cleanup, storage bucket policy |
-| End to end (30 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all six tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
+| End to end (33 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all the tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
 
 `tests/make-fixtures.mjs` builds the synthetic workbooks used by the tests (messy on purpose: Kannada and English, fractions,
 dates in percentage cells, duplicate rows, misspelt habitations, bad phone numbers, missing sheets, wrong workbook).
@@ -158,3 +164,26 @@ and checks exactly those points on the real services.
 * Dates are read in the browser's time zone. Time zones from UTC−11 to UTC+11 (including India) are correct; UTC+12 or later (for example New Zealand) would read Excel dates one day early. This is in the original pipeline and was left unchanged.
 * Roles are read when a page loads, so a role change applies after a reload.
 * A viewer's browser holds the full dataset (that is what lets them search and open details). Do not give viewer access to anyone who should not see habitation-level data.
+
+## Tabs and the workbook format (updated December 2026)
+
+The workbook now has **Summary**, **Master - Final** (one row per habitation, all questions), **Top 30 Habitations**
+(the target list with a 1/0 mark per section and a Task Status column) and a hidden **Master Old** (ignored).
+Separate sheets for the four sections are no longer needed (if they are present, they are still read).
+
+| Tab | What it shows |
+|---|---|
+| Overview | Progress by constituency, forms received, per-day chart, **section completion by constituency** |
+| Master – Final | One row per habitation (filters, full record on click) |
+| Caste Demographics | Caste groups and how they lean, caste mix by constituency, per-habitation caste table |
+| Political Parties | Lean estimate, position recorded for each party, BJP / INC / JD(S) / other-party table |
+| Hotspots & Influencers | What was recorded (temples, festivals, media, NGOs...), table, influential contacts |
+| CPS & Admin Issues | Population and taluks, issue themes, issues as reported with local body and political scenario |
+| Data quality | Fixes applied and items to fix at source |
+
+Old links (`#habs`, `#politics`, `#issues`, `#people`) still open the matching new tab.
+
+**How completion is counted.** Each section's completion comes from the 1/0 marks in the Top 30 sheet (Task Status is derived from them
+as before). Master - Final is used for the content. Where the two disagree the dashboard shows both and lists it under Data quality:
+*Marked complete, no Master row* (warning), *marked complete but the section is empty in Master* and *data in Master but not marked
+complete* (notes).

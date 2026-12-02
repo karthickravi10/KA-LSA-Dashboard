@@ -22,13 +22,15 @@ const FIXLBL={
  'percent-sum-off':['Habitations whose caste percentages do not add up','Main castes total below 70% or above 110%.']
 };
 const THEMEORDER=['Roads','Drinking water','Drainage & sanitation','Electricity & street lights','Health','Schools & education','Farming & irrigation','Jobs & livelihood','Housing & land','Transport','Welfare schemes'];
-const TABS=[['overview','Overview'],['habs','Habitations'],['politics','Politics'],['issues','Local issues'],['people','Contacts'],['quality','Data quality']];
+const TABS=[['overview','Overview'],['master','Master – Final'],['caste','Caste Demographics'],['parties','Political Parties'],['hot','Hotspots & Influencers'],['cps','CPS & Admin Issues'],['quality','Data quality']];
+const TABALIAS={habs:'master',politics:'parties',issues:'cps',people:'hot'};   // old links keep working
+const normTab=k=>{k=TABALIAS[k]||k;return TABS.some(t=>t[0]===k)?k:null;};
 
 let ds=null, tab=(location.hash||'#overview').slice(1), openAC=null, loadState='loading';
 let session=null, profile=null, appState=null, knownVersion=-1, stopSub=null, authMsg='', authOk=false, authBusy=false, authEmail='', loadErr='', uploading=false, upState=null, recovery=/type=recovery/.test(location.hash+location.search);
 const isAdmin=()=>!!profile&&profile.role==='admin';
-const filt={ac:'',lean:'',q:'',pq:'',pac:'',pparty:'',iq:'',itheme:'',qtype:''};
-if(!TABS.some(t=>t[0]===tab))tab='overview';
+const filt={ac:'',lean:'',q:'',pq:'',pac:'',pparty:'',iq:'',itheme:'',qtype:'',cq:'',cac:'',ccaste:'',ppq:'',ppac:'',hq:'',hac:'',hfield:''};
+tab=normTab(tab)||'overview';
 
 // ---------- small render helpers ----------
 const dot=c=>`<span class="dot" style="background:${c}"></span>`;
@@ -77,6 +79,15 @@ function derive(d){
   D.themes=th;D.themesAC=thAC;D.withIssues=d.records.filter(r=>r.cps.issues).length;
   // staff x date
   D.staff=d.acs.map(a=>{const m={};d.records.filter(r=>r.acNo===a.acNo).forEach(r=>{const k=r.firstDate||r.date;m[k]=(m[k]||0)+1;});return {a,m};});
+  // section completion (as marked in the workbook) and what Master actually contains
+  D.secDone=[0,1,2,3].map(i=>d.targets.filter(t=>t.flags[i]).length);
+  D.secEvid=[0,1,2,3].map(i=>d.targets.filter(t=>t.evidence&&t.evidence[i]).length);
+  D.master=d.targets.filter(t=>t.inMaster).length;
+  D.fromFlag=(d.coverageSource||[]).some(x=>x==='top-sheet-flag');
+  D.secAC=d.acs.map(a=>{const ts=d.targets.filter(t=>t.acNo===a.acNo);return {a,target:ts.length,done:[0,1,2,3].map(i=>ts.filter(t=>t.flags[i]).length)};});
+  // caste mix per constituency (share of surveyed population)
+  D.casteAC={};D.acPop={};
+  d.records.forEach(r=>{const pop=r.cps.pop;if(!pop)return;D.acPop[r.acNo]=(D.acPop[r.acNo]||0)+pop;r.castes.filter(c=>!c.sub&&c.name&&c.pct!=null).forEach(c=>{const o=D.casteAC[r.acNo]=D.casteAC[r.acNo]||{};o[c.name]=(o[c.name]||0)+pop*c.pct/100;});});
   return D;
 }
 let D=null;
@@ -84,7 +95,7 @@ let D=null;
 // ---------- tabs ----------
 function renderTabs(){
   $('#tabs').hidden=!ds;
-  const cnt={habs:ds?ds.records.length:'',people:ds?D.contacts:'',quality:ds?D.warn:''};
+  const cnt={master:ds?ds.records.length:'',caste:ds?D.secDone[0]:'',parties:ds?D.secDone[1]:'',hot:ds?D.secDone[2]:'',cps:ds?D.secDone[3]:'',quality:ds?D.warn:''};
   $('#tabs').innerHTML=TABS.map(([k,l])=>`<button class="tab" role="tab" aria-selected="${k===tab}" data-tab="${k}">${l}${cnt[k]!==undefined&&cnt[k]!==''?`<span class="n">${cnt[k]}</span>`:''}</button>`).join('');
 }
 function setTab(k){tab=k;try{history.replaceState(null,'','#'+k);}catch(e){}renderTabs();render();window.scrollTo({top:0});}
@@ -95,7 +106,7 @@ function viewOverview(){
   const delta=D.prev==null?'':(D.today-D.prev>=0?'+':'')+(D.today-D.prev)+' vs '+fd(D.prevDay);
   const staffCount=ds.acs.filter(a=>a.submitted>0).length;
   const k=`<div class="kpis">
-   ${kpi('Habitations completed',`${D.done} <small>of ${D.total}</small>`,`${pct}% of target · ${D.prog} in progress`,`<div class="bar" role="img" aria-label="${pct}% complete"><i style="width:${D.done/D.total*100}%;background:var(--done)"></i><i style="width:${D.prog/D.total*100}%;background:var(--prog)"></i></div>`)}
+   ${kpi('Habitations completed',`${D.done} <small>of ${D.total}</small>`,`${pct}% of target · ${D.prog} in progress${D.fromFlag?` · ${D.master} with data in Master`:''}`,`<div class="bar" role="img" aria-label="${pct}% complete"><i style="width:${D.done/D.total*100}%;background:var(--done)"></i><i style="width:${D.prog/D.total*100}%;background:var(--prog)"></i></div>`)}
    ${kpi('Submitted '+fd(ds.latest),D.today,delta||'latest day in the file')}
    ${kpi('Field staff reporting',`${staffCount} <small>of ${ds.acs.length}</small>`,'one LSA per assembly constituency')}
    ${kpi('Needs fixing at source',D.warn,D.warn?'see Data quality':'all clear')}
@@ -122,7 +133,13 @@ function viewOverview(){
   D.staff.forEach(s=>{heat+=`<div class="r">${esc(s.a.name)}</div>`+dayCols.map(x=>{const v=s.m[x]||0;const a=v?(.18+.82*v/mx):0;return `<div class="c" data-tip="${esc(s.a.name)} · ${fd(x)}: ${v}" style="${v?`background:color-mix(in srgb,var(--seq) ${Math.round(a*100)}%,var(--surface));color:${a>.55?'#fff':'var(--ink)'}`:''}">${v||''}</div>`;}).join('');});
   heat+='</div>';
   const heatC=`<div class="card"><h2>Who submitted what, by day</h2><p class="note">Habitations per field staff per day. Blank days are days with no Master entry.</p><div class="scroll">${heat}</div></div>`;
-  return k+`<div class="grid2">${perDay}${formsC}</div>${acC}${heatC}`;
+  // section completion by constituency
+  let sh=`<div class="heat" style="grid-template-columns:minmax(110px,150px) repeat(5,minmax(64px,1fr))"><div></div>${['Caste','Parties','Hotspots','CPS & Admin','All four'].map(x=>`<div class="h">${x}</div>`).join('')}`;
+  const tot=[0,0,0,0,0];let tt=0;
+  D.secAC.forEach(s=>{tt+=s.target;sh+=`<div class="r">${esc(s.a.name)}</div>`+[...s.done,s.a.completed].map((v,i)=>{tot[i]+=v;const al=s.target?v/s.target:0;return `<div class="c" data-tip="${esc(s.a.name)} · ${['Caste','Parties','Hotspots','CPS & Admin','All four'][i]}: ${v} of ${s.target}" style="${v?`background:color-mix(in srgb,var(--done) ${Math.round((.18+.82*al)*100)}%,var(--surface));color:${al>.55?'#fff':'var(--ink)'}`:''}">${v}</div>`;}).join('');});
+  sh+=`<div class="r"><b>Total</b></div>`+tot.map(v=>`<div class="c" style="background:var(--wash);color:var(--ink);font-weight:600">${v}</div>`).join('')+'</div>';
+  const secC=`<div class="card"><h2>Section completion by constituency</h2><p class="note">Habitations marked complete for each of the four sections, out of ${tt} target habitations${D.fromFlag?' (the 1/0 marks in the Top 30 sheet)':''}. "All four" is the number fully complete.</p><div class="scroll">${sh}</div></div>`;
+  return k+`<div class="grid2">${perDay}${formsC}</div>${acC}${secC}${heatC}`;
 }
 function remaining(a){
   const rs=ds.targets.filter(t=>t.acNo===a.acNo&&t.status!=='Completed').sort((x,y)=>(y.voters||0)-(x.voters||0));
@@ -135,6 +152,7 @@ function filteredRecs(){
   const q=filt.q.trim().toLowerCase();
   return ds.records.filter(r=>(!filt.ac||String(r.acNo)===filt.ac)&&(!filt.lean||(filt.lean==='UNK'?!r.leanTop:r.leanTop===filt.lean))&&(!q||(r.hab+' '+r.ac+' '+r.by+' '+r.cps.issues+' '+r.cps.polScenario+' '+r.castes.map(c=>c.name).join(' ')).toLowerCase().includes(q)));
 }
+function viewMaster(){return `<div class="card" style="background:var(--wash);box-shadow:none"><div class="sub"><b>Master – Final.</b> One row per habitation with its answers from all four sections. Select a row to see the complete record: castes, party positions, hotspots and local issues.</div></div>`+viewHabs();}
 function viewHabs(){
   const rs=filteredRecs();
   const tools=`<div class="tools"><input type="search" id="q" placeholder="Search habitation, staff, caste or issue text (Kannada works)" value="${esc(filt.q)}" aria-label="Search habitations">
@@ -148,7 +166,7 @@ function viewHabs(){
 }
 
 // ---------- politics ----------
-function viewPolitics(){
+function viewParties(){
   const c=D.leanCount;
   const k=`<div class="kpis">${[['BJP','BJP-leaning',c.BJP],['INC','INC-leaning',c.INC],['JDS','JD(S)-leaning',c.JDS],['CLOSE','Too close to call',c.CLOSE]].map(([key,l,v])=>kpi(`<span class="dot" style="background:${PARTY[key]?PARTY[key].c:'var(--close)'}"></span> ${l}`,v,`habitations of ${ds.records.length}`)).join('')}</div>`;
   const lg=legend([[PARTY.BJP.c,'BJP'],[PARTY.INC.c,'INC'],[PARTY.JDS.c,'JD(S)']]);
@@ -156,11 +174,102 @@ function viewPolitics(){
   const all=D.leanAll?`<div style="margin-bottom:14px">${stack(leanSegs(D.leanAll.sh))}<div class="sub" style="margin-top:6px">${pctf(D.leanAll.sh)} · average of ${D.leanAll.n} habitations</div></div>`:'';
   const byAC=D.leanByAC.map(x=>`<div class="row" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr) auto"><div class="nm"><b>${esc(x.ac.name)}</b><span>${x.n} habitation${x.n===1?'':'s'}</span></div>${stack(leanSegs(x.sh))}<div class="num">${x.sh?Math.round(Math.max(x.sh.BJP,x.sh.INC,x.sh.JDS))+'% '+['BJP','INC','JDS'].sort((a,b)=>x.sh[b]-x.sh[a])[0].replace('JDS','JD(S)'):'–'}</div></div>`).join('');
   const how=`<div class="card"><h2>Estimated lean by constituency</h2><p class="note">Each caste's share of the habitation × the party it is said to lean towards. Castes listed as split between parties share their weight equally.</p>${lg}${all}${byAC}</div>`;
-  const maxP=Math.max(1,...D.castes.slice(0,10).map(x=>x.people));
+  const note=`<div class="card" style="background:var(--wash);box-shadow:none"><div class="sub"><b>How to read this.</b> Lean is worked out from the free-text inclination column in Kannada and English by keyword matching, so it is an estimate for scanning, not a vote forecast. Open any habitation to see the original wording next to what it was classed as.</div></div>`;
+  return secStrip(1)+k+`<div class="grid2e">${how}${positionsCard()}</div>`+partyTable()+note;
+}
+
+// ---------- the four survey sections (each has its own tab) ----------
+const SECNAME=['Caste Demographics & Dynamics','Political Parties','Hotspot & Influencer Details','CPS & Admin Issues'];
+function secStrip(i){
+  const done=D.secDone[i],pc=D.total?Math.round(done/D.total*100):0;
+  return `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline"><h2 style="margin:0;font-size:16px">${SECNAME[i]}</h2><div class="sub"><b style="color:var(--ink)">${done}</b> of ${D.total} target habitations marked complete (${pc}%)${D.fromFlag?` · ${D.secEvid[i]} with answers in Master`:''}</div></div><div class="bar" role="img" aria-label="${pc}% complete"><i style="width:${pc}%;background:var(--done)"></i></div></div>`;
+}
+const acSelect=(id,val)=>`<select id="${id}" aria-label="Constituency"><option value="">All constituencies</option>${ds.acs.map(a=>`<option value="${a.acNo}" ${val==String(a.acNo)?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`;
+const emptyRow=(n,t)=>`<tr><td colspan="${n}" class="sub" style="padding:24px">${t||'No habitations match.'}</td></tr>`;
+const rowHead=r=>`<td><b>${esc(r.hab)}</b><div class="sub">${esc(r.ac)}</div></td>`;
+const rowAttr=r=>`class="click" data-rec="${r.id}" tabindex="0"`;
+function countVals(vals){const m=new Map();vals.forEach(v=>{const k=String(v).toLowerCase().replace(/\s+/g,' ').trim();if(!k)return;const o=m.get(k)||{v:String(v).trim(),n:0};o.n++;m.set(k,o);});return [...m.values()].sort((a,b)=>b.n-a.n);}
+
+// --- Caste Demographics & Dynamics ---
+function casteLeanCard(){
+    const maxP=Math.max(1,...D.castes.slice(0,10).map(x=>x.people));
   const cs=D.castes.slice(0,10).map(x=>{const known=x.BJP+x.INC+x.JDS+x.UNK||1;return `<div class="row" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr) auto"><div class="nm"><b>${esc(x.name)}</b><span>${x.habs} habitations</span></div>${stack([{v:x.BJP,c:PARTY.BJP.c,l:'BJP'},{v:x.INC,c:PARTY.INC.c,l:'INC'},{v:x.JDS,c:PARTY.JDS.c,l:'JD(S)'},{v:x.UNK,c:'var(--unk)',l:'Unclear'}])}<div class="num">${x.people>=1000?fmtN(Math.round(x.people/100)*100):Math.round(x.people)} people</div></div>`;}).join('');
   const caste=`<div class="card"><h2>How each caste group leans</h2><p class="note">Ten largest groups by estimated people (caste % × habitation population), across all surveyed habitations.</p>${legend([[PARTY.BJP.c,'BJP'],[PARTY.INC.c,'INC'],[PARTY.JDS.c,'JD(S)'],['var(--unk)','Unclear']])}${cs}</div>`;
-  const note=`<div class="card" style="background:var(--wash);box-shadow:none"><div class="sub"><b>How to read this.</b> Lean is worked out from the free-text inclination column in Kannada and English by keyword matching, so it is an estimate for scanning, not a vote forecast. Open any habitation to see the original wording next to what it was classed as.</div></div>`;
-  return k+`<div class="grid2e">${how}${caste}</div>`+note;
+  return caste;
+}
+function filteredCaste(){
+  const q=filt.cq.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.cac||String(r.acNo)===filt.cac)&&(!filt.ccaste||r.castes.some(c=>c.name===filt.ccaste))&&(!q||(r.hab+' '+r.ac+' '+r.castes.map(c=>c.name+' '+c.leanText).join(' ')).toLowerCase().includes(q)));
+}
+function viewCaste(){
+  const unk=new Set(),all=new Set();
+  ds.records.forEach(r=>r.castes.forEach(c=>{if(c.name){all.add(c.name);if(!c.known)unk.add(c.name);}}));
+  const fixes=ds.issues.filter(i=>i.sev==='warn'&&(i.type==='percent-sum-off'||i.type==='percent-date-corrupted')).length;
+  const k=`<div class="kpis">${kpi('Caste groups recorded',D.castes.length,'main castes, spellings standardised')}${kpi('Names not standardised',unk.size,unk.size?'shown as written by staff':'all recognised')}${kpi('Percentages to fix',fixes,fixes?'totals off, or turned into dates':'all clear')}${kpi('Habitations with caste data',ds.records.filter(r=>r.castes.some(c=>!c.sub&&c.name)).length,`of ${ds.records.length} in Master`)}</div>`;
+  const top=D.castes.slice(0,8);
+  let h=`<div class="heat" style="grid-template-columns:minmax(110px,150px) repeat(${top.length},minmax(48px,1fr))"><div></div>${top.map(c=>`<div class="h" style="font-size:10.5px;line-height:1.2">${esc(c.name)}</div>`).join('')}`;
+  ds.acs.forEach(a=>{const tot=D.acPop[a.acNo]||0;h+=`<div class="r">${esc(a.name)}</div>`+top.map(c=>{const w=((D.casteAC[a.acNo]||{})[c.name])||0,p=tot?w/tot*100:0,al=Math.min(1,p/60);return `<div class="c" data-tip="${esc(a.name)} · ${esc(c.name)}: ${Math.round(p)}% of surveyed population" style="${p>=1?`background:color-mix(in srgb,var(--seq) ${Math.round((.15+.85*al)*100)}%,var(--surface));color:${al>.55?'#fff':'var(--ink)'}`:''}">${p>=1?Math.round(p)+'%':''}</div>`;}).join('');});
+  h+='</div>';
+  const mix=`<div class="card"><h2>Caste mix by constituency</h2><p class="note">Share of the surveyed population (caste % × habitation population) in each constituency, for the eight largest groups.</p><div class="scroll">${h}</div></div>`;
+  const names=[...all].sort((a,b)=>a.localeCompare(b));
+  const rs=filteredCaste();
+  const chip=c=>`<span class="chip ${LEANCLS[c.lean]||''}" data-tip="${esc(c.leanText||'inclination not stated')}">${esc(c.name||'(unnamed)')} ${c.pct==null?'?':Math.round(c.pct)+'%'}</span>`;
+  const rows=rs.map(r=>{const main=r.castes.filter(c=>!c.sub).sort((a,b)=>(b.pct||0)-(a.pct||0)),subs=r.castes.filter(c=>c.sub);
+    return `<tr ${rowAttr(r)}>${rowHead(r)}<td><div class="chips kn" lang="kn">${main.map(chip).join('')||'–'}</div>${subs.length?`<div class="chips kn" lang="kn" style="margin-top:4px"><span class="sub">Sub-castes</span>${subs.map(chip).join('')}</div>`:''}</td><td class="mini">${stack(leanSegs(r.leanShare),true)}<div style="margin-top:4px">${chipLean(r.leanTop)}</div></td><td class="n ${r.pctSum&&(r.pctSum<70||r.pctSum>110)?'sev-warn':''}">${r.pctSum?r.pctSum+'%':'–'}</td></tr>`;}).join('');
+  const tools=`<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="cq" placeholder="Search habitation, caste or inclination text" value="${esc(filt.cq)}" aria-label="Search castes">${acSelect('cac',filt.cac)}<select id="ccs" aria-label="Caste"><option value="">Any caste</option>${names.map(n=>`<option ${filt.ccaste===n?'selected':''}>${esc(n)}</option>`).join('')}</select><span class="sub">${rs.length} of ${ds.records.length}</span></div><div style="margin-top:10px">${legend([[PARTY.BJP.c,'leans BJP'],[PARTY.INC.c,'leans INC'],[PARTY.JDS.c,'leans JD(S)'],['var(--close)','split between parties']])}<div class="sub" style="margin-top:-6px">Chips show each caste's share of the habitation, coloured by the party it leans towards. Hover for the inclination as written.</div></div></div>`;
+  return secStrip(0)+k+`<div class="grid2e">${casteLeanCard()}${mix}</div>`+tools+`<div class="tbl"><table style="min-width:820px"><thead><tr><th>Habitation</th><th>Castes and sub-castes</th><th>Lean (est.)</th><th class="n">Caste % total</th></tr></thead><tbody>${rows||emptyRow(4)}</tbody></table></div>`;
+}
+
+// --- Political Parties ---
+function positionsCard(){
+  const defs=[['BJP','bjpPos',PARTY.BJP.c],['INC','incPos',PARTY.INC.c],['JD(S)','jdsPos',PARTY.JDS.c]];
+  const n=ds.records.length;
+  const blocks=defs.map(([nm,key,c])=>{const vals=ds.records.map(r=>r.parties[key]).filter(Boolean),cv=countVals(vals),top=cv.slice(0,4),more=cv.slice(4).reduce((a,x)=>a+x.n,0),mx=Math.max(1,...top.map(x=>x.n));
+    return `<div style="margin-bottom:12px"><div style="display:flex;gap:8px;align-items:center;margin-bottom:2px">${dot(c)}<b>${nm}</b><span class="sub">${vals.length} of ${n} habitations gave a position</span></div>${top.map(x=>`<div class="row" style="grid-template-columns:minmax(110px,190px) minmax(0,1fr) auto;padding:5px 0"><div class="nm kn" lang="kn"><span>${esc(x.v)}</span></div><div class="bar" style="margin:0;background:var(--wash)"><i style="width:${x.n/mx*100}%;background:${c}"></i></div><div class="num">${x.n}</div></div>`).join('')||'<div class="sub">No answers yet.</div>'}${more?`<div class="sub">+ ${more} other answers</div>`:''}</div>`;}).join('');
+  const oth=countVals(ds.records.map(r=>r.parties.othParty).filter(Boolean));
+  return `<div class="card"><h2>Position recorded for each party</h2><p class="note">The answers exactly as the field staff wrote them (for example "1st position"), counted as they are. Only the most common answers are listed; open a habitation for the full text.</p>${blocks}<div class="sub"><b style="color:var(--ink)">Other parties</b>: ${oth.length?oth.slice(0,6).map(x=>`${esc(x.v)} (${x.n})`).join(', ')+(oth.length>6?` and ${oth.length-6} more`:''):'none recorded'}</div></div>`;
+}
+function filteredParties(){
+  const q=filt.ppq.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.ppac||String(r.acNo)===filt.ppac)&&(!q||(r.hab+' '+r.ac+' '+Object.values(r.parties).join(' ')).toLowerCase().includes(q)));
+}
+function partyTable(){
+  const rs=filteredParties();
+  const cell=(pos,lead,cst)=>`<td class="kn" lang="kn">${pos?esc(pos):'<span class="sub">–</span>'}${lead?`<div class="q clamp">${esc(lead)}</div>`:''}${cst?`<div class="q clamp">Castes: ${esc(cst)}</div>`:''}</td>`;
+  const rows=rs.map(r=>{const P=r.parties;return `<tr ${rowAttr(r)}>${rowHead(r)}${cell(P.bjpPos,P.bjpLead,P.bjpCastes)}${cell(P.incPos,P.incLead,P.incCastes)}${cell(P.jdsPos,P.jdsLead,P.jdsCastes)}<td class="kn" lang="kn">${P.othParty?`<b>${esc(P.othParty)}</b>`:'<span class="sub">–</span>'}${P.othPos?`<div class="q">${esc(P.othPos)}</div>`:''}</td></tr>`;}).join('');
+  return `<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="ppq" placeholder="Search habitation, leader, caste or remark text" value="${esc(filt.ppq)}" aria-label="Search parties">${acSelect('ppc',filt.ppac)}<span class="sub">${rs.length} of ${ds.records.length}</span></div></div><div class="tbl"><table style="min-width:900px"><thead><tr><th>Habitation</th><th>BJP</th><th>INC</th><th>JD(S)</th><th>Other party</th></tr></thead><tbody>${rows||emptyRow(5)}</tbody></table></div>`;
+}
+
+// --- Hotspot & Influencer Details ---
+const HOTF=[['temples','Temples, deities, mathas'],['festivals','Festivals'],['apolitical','Apolitical individuals'],['media','Media and journalists'],['social','Social-media influencers'],['ngos','NGOs'],['assoc','Caste associations'],['unions','Labour unions'],['rwa','Resident welfare associations']];
+function filteredHot(){
+  const q=filt.hq.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.hac||String(r.acNo)===filt.hac)&&(!filt.hfield||r.hot[filt.hfield])&&(!q||(r.hab+' '+r.ac+' '+Object.values(r.hot).join(' ')).toLowerCase().includes(q)));
+}
+function viewHot(){
+  const n=ds.records.length,recs=ds.records;
+  const cnt=HOTF.map(([k,l])=>({k,l,v:recs.filter(r=>r.hot[k]).length}));
+  const some=(...ks)=>recs.filter(r=>ks.some(k=>r.hot[k])).length;
+  const k=`<div class="kpis">${kpi('Temples or festivals',some('temples','festivals'),`habitations of ${n}`)}${kpi('Apolitical individuals',some('apolitical'),`habitations of ${n}`)}${kpi('Media or social media',some('media','social'),`habitations of ${n}`)}${kpi('NGOs, associations, unions',some('ngos','assoc','unions','rwa'),`habitations of ${n}`)}</div>`;
+  const bars=cnt.map(x=>`<div class="row" style="grid-template-columns:minmax(120px,210px) minmax(0,1fr) auto"><div class="nm"><b>${esc(x.l)}</b></div><div class="bar" style="margin:0;background:var(--wash)"><i style="width:${n?x.v/n*100:0}%;background:var(--issue)"></i></div><div class="num">${x.v} <span style="color:var(--muted)">(${n?Math.round(x.v/n*100):0}%)</span></div></div>`).join('');
+  const A=`<div class="card"><h2>What was recorded</h2><p class="note">Habitations with a real answer for each item (blank, "NA" and "No" answers are not counted).</p>${bars}</div>`;
+  const rs=filteredHot();
+  const lines=(r,defs)=>{const o=defs.filter(([key])=>r.hot[key]).map(([key,l])=>`<div class="q clamp"><b>${l}:</b> ${esc(r.hot[key])}</div>`).join('');return `<td class="kn" lang="kn">${o||'<span class="sub">–</span>'}</td>`;};
+  const rows=rs.map(r=>`<tr ${rowAttr(r)}>${rowHead(r)}${lines(r,[['temples','Temples'],['festivals','Festivals']])}${lines(r,[['apolitical','Apolitical']])}${lines(r,[['media','Media'],['social','Social media']])}${lines(r,[['ngos','NGOs'],['assoc','Caste assoc.'],['unions','Unions'],['rwa','RWA']])}</tr>`).join('');
+  const tools=`<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="hq" placeholder="Search habitation or any hotspot text" value="${esc(filt.hq)}" aria-label="Search hotspots">${acSelect('hac',filt.hac)}<select id="hfd" aria-label="Item"><option value="">Any item</option>${HOTF.map(([key,l])=>`<option value="${key}" ${filt.hfield===key?'selected':''}>Has: ${esc(l)}</option>`).join('')}</select><span class="sub">${rs.length} of ${n}</span></div></div>`;
+  const people=`<div class="card" style="padding:12px 16px"><h2>Influential persons</h2><p class="note" style="margin:0">People named for each caste in the Master sheet (name / party / position / contact). Mobile numbers are checked and copyable.</p></div>`;
+  return secStrip(2)+k+A+tools+`<div class="tbl"><table style="min-width:960px"><thead><tr><th>Habitation</th><th>Temples and festivals</th><th>Apolitical individuals</th><th>Media and social media</th><th>NGOs, associations, unions</th></tr></thead><tbody>${rows||emptyRow(5)}</tbody></table></div>`+people+`<div id="contacts">${viewPeople()}</div>`;
+}
+
+// --- CPS & Admin Issues ---
+function viewCps(){
+  const recs=ds.records,pop=recs.reduce((a,r)=>a+(r.cps.pop||0),0);
+  const top=Object.entries(D.themes).sort((a,b)=>b[1]-a[1])[0];
+  const k=`<div class="kpis">${kpi('Population covered',fmtN(pop),`${recs.filter(r=>r.cps.pop!=null).length} habitations gave a figure`)}${kpi('Habitations with issues listed',D.withIssues,`of ${recs.length}`)}${kpi('Most reported issue',top?`<span style="font-size:18px">${esc(top[0])}</span>`:'–',top?`${top[1]} habitations`:'')}${kpi('Local body described',recs.filter(r=>r.cps.localBody).length,`habitations of ${recs.length}`)}</div>`;
+  const rows=ds.acs.map(a=>{const rs=recs.filter(r=>r.acNo===a.acNo),p=rs.reduce((x,r)=>x+(r.cps.pop||0),0),tk=[...new Set(rs.map(r=>r.cps.taluk).filter(Boolean))];
+    return `<div class="row" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr) auto"><div class="nm"><b>${esc(a.name)}</b><span>${rs.length} habitation${rs.length===1?'':'s'}</span></div><div class="sub kn" lang="kn">${tk.length?esc(tk.slice(0,4).join(', '))+(tk.length>4?' +'+(tk.length-4)+' more':''):'–'}</div><div class="num">${fmtN(p)} people</div></div>`;}).join('');
+  const byAC=`<div class="card"><h2>Population and taluks by constituency</h2><p class="note">Approximate population of the surveyed habitations and the taluk panchayats they fall under, as reported.</p>${rows}</div>`;
+  return secStrip(3)+k+viewIssues()+byAC;
 }
 
 // ---------- issues ----------
@@ -176,8 +285,8 @@ function viewIssues(){
   const B=`<div class="card"><h2>Themes by constituency</h2><p class="note">Number of habitations in each constituency mentioning the theme.</p><div class="scroll">${h}</div></div>`;
   const q=filt.iq.trim().toLowerCase();
   const rs=ds.records.filter(r=>r.cps.issues&&(!filt.itheme||(r.cps.themes||[]).includes(filt.itheme))&&(!q||(r.hab+' '+r.cps.issues+' '+r.cps.localBody).toLowerCase().includes(q)));
-  const list=rs.map(r=>`<div class="row click" data-rec="${r.id}" tabindex="0" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr)"><div class="nm"><b>${esc(r.hab)}</b><span>${esc(r.ac)}</span></div><div><div class="kn" lang="kn" style="font-size:13.5px">${esc(r.cps.issues)}</div><div class="chips" style="margin-top:4px">${(r.cps.themes||[]).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div></div></div>`).join('');
-  const C=`<div class="card"><h2>Issues as reported</h2><p class="note">Original wording as submitted. Select a row for the full habitation record.</p><div class="tools" style="margin-bottom:8px"><input type="search" id="iq" placeholder="Search issue text" value="${esc(filt.iq)}" aria-label="Search issues"><select id="ith" aria-label="Theme"><option value="">All themes</option>${ths.map(t=>`<option ${filt.itheme===t?'selected':''}>${esc(t)}</option>`).join('')}</select><span class="sub">${rs.length} habitations</span></div>${list||'<div class="sub">No matches.</div>'}</div>`;
+  const list=rs.map(r=>`<div class="row click" data-rec="${r.id}" tabindex="0" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr)"><div class="nm"><b>${esc(r.hab)}</b><span>${esc(r.ac)}</span></div><div><div class="kn" lang="kn" style="font-size:13.5px">${esc(r.cps.issues)}</div>${r.cps.localBody?`<div class="q kn" lang="kn"><b>Local body:</b> ${esc(r.cps.localBody)}</div>`:''}${r.cps.polScenario?`<div class="q kn" lang="kn"><b>Political scenario:</b> ${esc(r.cps.polScenario)}</div>`:''}<div class="chips" style="margin-top:4px">${(r.cps.themes||[]).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div></div></div>`).join('');
+  const C=`<div class="card"><h2>Issues as reported</h2><p class="note">Original wording as submitted, with the local-body and political-scenario answers. Select a row for the full habitation record.</p><div class="tools" style="margin-bottom:8px"><input type="search" id="iq" placeholder="Search issue text" value="${esc(filt.iq)}" aria-label="Search issues"><select id="ith" aria-label="Theme"><option value="">All themes</option>${ths.map(t=>`<option ${filt.itheme===t?'selected':''}>${esc(t)}</option>`).join('')}</select><span class="sub">${rs.length} habitations</span></div>${list||'<div class="sub">No matches.</div>'}</div>`;
   return `<div class="grid2e">${A}${B}</div>${C}`;
 }
 
@@ -201,7 +310,7 @@ function viewQuality(){
   const A=`<div class="card"><h2>Fixed automatically on upload</h2><p class="note">Nothing here needs action. All of it is already applied in the dashboard and in the cleaned Excel.</p>${fixed||'<div class="sub">No automatic fixes were needed.</div>'}<details style="margin-top:12px"><summary>Other rules applied</summary><ul class="sub" style="margin:8px 0 0;padding-left:18px"><li>Spaces, line breaks and invisible characters trimmed; Kannada text normalised.</li><li>Party names in Kannada and English (ಬಿಜೆಪಿ, Bjp, ಕಾಂಗ್ರೆಸ್, Inc, ಜೆಡಿಎಸ್…) mapped to BJP / INC / JD(S).</li><li>Caste spellings in both scripts mapped to one name.</li><li>Dates read as mm-dd-yyyy and shown as day-month.</li><li>Mobile numbers pulled out of free-text contact entries.</li><li>The "Copy of Master" and empty sheets are ignored.</li></ul></details></div>`;
   const ws=ds.issues.filter(i=>i.sev==='warn');
   const types=[...new Set(ws.map(i=>i.type))];
-  const TL={'percent-date-corrupted':'Percentage turned into a date','phone-invalid':'Unusable phone number','percent-sum-off':'Caste % does not add up','missing-in-master':'Missing from Master','habitation-not-in-target-list':'Not in target list','bad-date':'Date unreadable','population-unreadable':'Population not a number','sheet-missing':'Sheet missing'};
+  const TL={'percent-date-corrupted':'Percentage turned into a date','phone-invalid':'Unusable phone number','percent-sum-off':'Caste % does not add up','missing-in-master':'Missing from Master','habitation-not-in-target-list':'Not in target list','bad-date':'Date unreadable','population-unreadable':'Population not a number','sheet-missing':'Sheet missing','marked-complete-no-master':'Marked complete, no Master row'};
   const sel=filt.qtype?ws.filter(i=>i.type===filt.qtype):ws;
   const rows=sel.map(i=>`<tr><td><span class="chip warn">${esc(TL[i.type]||i.type)}</span></td><td><b>${esc(i.hab)}</b><div class="sub">${esc(i.ac)}</div></td><td>${esc(i.msg)}</td><td class="n">${esc(i.sheet)}${i.row?' · row '+i.row:''}</td></tr>`).join('');
   const B=`<div class="card"><h2>Needs fixing at the source</h2><p class="note">These cannot be repaired automatically. Correct them in the Master sheet before the next upload.</p><div class="tools" style="margin-bottom:10px"><select id="qt" aria-label="Issue type"><option value="">All types (${ws.length})</option>${types.map(t=>`<option value="${t}" ${filt.qtype===t?'selected':''}>${esc(TL[t]||t)} (${ws.filter(i=>i.type===t).length})</option>`).join('')}</select></div><div class="tbl"><table><thead><tr><th>Problem</th><th>Habitation</th><th>Detail</th><th class="n">Where</th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="sub" style="padding:20px">Nothing to fix.</td></tr>'}</tbody></table></div></div>`;
@@ -249,7 +358,7 @@ function render(){
     else m.innerHTML=`<div class="card"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%;margin-top:12px"></div><div class="skel" style="width:55%;margin-top:12px"></div></div>`;
     return;
   }
-  m.innerHTML=({overview:viewOverview,habs:viewHabs,politics:viewPolitics,issues:viewIssues,people:viewPeople,quality:viewQuality})[tab]();
+  m.innerHTML=({overview:viewOverview,master:viewMaster,caste:viewCaste,parties:viewParties,hot:viewHot,cps:viewCps,quality:viewQuality})[tab]();
 }
 const ROLELBL={admin:'Administrator',viewer:'Viewer',pending:'No access yet'};
 const fdt=x=>new Date(x).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
@@ -431,14 +540,13 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('input',e=>{
   const id=e.target.id;
   const keep=()=>{const p=e.target.selectionStart;render();const n=$('#'+id);if(n){n.focus();try{n.setSelectionRange(p,p);}catch(x){}}};
-  if(id==='q'){filt.q=e.target.value;keep();}
-  else if(id==='iq'){filt.iq=e.target.value;keep();}
-  else if(id==='pq'){filt.pq=e.target.value;keep();}
+  if(['q','iq','pq','cq','ppq','hq'].includes(id)){filt[id]=e.target.value;keep();}
 });
 document.addEventListener('change',e=>{
   const id=e.target.id,v=e.target.value;
   if(id==='file'){handleFile(e.target.files[0]);e.target.value='';return;}
-  if(id==='fac')filt.ac=v;else if(id==='flean')filt.lean=v;else if(id==='pac')filt.pac=v;else if(id==='ppa')filt.pparty=v;else if(id==='ith')filt.itheme=v;else if(id==='qt')filt.qtype=v;else return;
+  const SEL={fac:'ac',flean:'lean',pac:'pac',ppa:'pparty',ith:'itheme',qt:'qtype',cac:'cac',ccs:'ccaste',ppc:'ppac',hac:'hac',hfd:'hfield'};
+  if(SEL[id])filt[SEL[id]]=v;else return;
   render();
 });
 $('#up').addEventListener('click',()=>$('#file').click());
@@ -470,7 +578,7 @@ const tip=$('#tip');
 document.addEventListener('mouseover',e=>{const t=e.target.closest('[data-tip]');if(t){tip.textContent=t.getAttribute('data-tip');tip.style.display='block';}});
 document.addEventListener('mousemove',e=>{if(tip.style.display==='block'){const x=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8);tip.style.left=x+'px';tip.style.top=(e.clientY+16)+'px';}});
 document.addEventListener('mouseout',e=>{if(e.target.closest('[data-tip]')&&!(e.relatedTarget&&e.relatedTarget.closest&&e.relatedTarget.closest('[data-tip]')))tip.style.display='none';});
-window.addEventListener('hashchange',()=>{const k=(location.hash||'#overview').slice(1);if(TABS.some(t=>t[0]===k)&&k!==tab){tab=k;renderTabs();render();}});
+window.addEventListener('hashchange',()=>{const k=normTab((location.hash||'#overview').slice(1));if(k&&k!==tab){tab=k;renderTabs();render();}});
 
 // ---------- boot ----------
 try{applyTheme(localStorage.getItem('lsa-theme')||'auto');}catch(e){applyTheme('auto');}

@@ -1,4 +1,8 @@
-name = "ka-lsa-dashboard"
+# Cloudflare: static site served from dist/ (Workers Static Assets, no Worker script).
+# Used by Cloudflare's current "Workers" Git flow:  Build command  = npm run build
+#                                                    Deploy command = npx wrangler deploy
+# (For the older Pages flow see README section 3B: it takes the output directory in its own form.)
+name = "lsa-habitation-dashboard"
 compatibility_date = "2026-11-01"
 
 [assets]

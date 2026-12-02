@@ -155,3 +155,4 @@ svg text{fill:var(--ink2);font:11px var(--font)}
 .ustep.fail{color:var(--warn);font-weight:600}
 .ulist{margin:6px 0 0;padding-left:18px;display:grid;gap:4px;font-size:13px}
 .ulist li{overflow-wrap:anywhere}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
