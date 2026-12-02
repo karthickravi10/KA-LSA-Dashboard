@@ -1,5 +1,5 @@
 # Cloudflare Pages project settings (used by `wrangler pages deploy`; the dashboard UI
 # for Git-connected projects takes the same values: build command / output directory).
-name = "lsa-habitation-dashboard"
+name = "ka-lsa-dashboard"
 compatibility_date = "2024-11-01"
 pages_build_output_dir = "dist"
