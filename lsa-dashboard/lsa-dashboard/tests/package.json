@@ -1,0 +1,6 @@
+{
+  "name": "lsa-dashboard-tests",
+  "private": true,
+  "description": "Test-only dependencies (kept out of the root so Cloudflare Pages builds do not install them).",
+  "devDependencies": { "pg": "^8.13.0", "puppeteer-core": "^24.0.0" }
+}

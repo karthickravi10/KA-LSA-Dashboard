@@ -1,0 +1,698 @@
+(function(){
+'use strict';
+const $=(s,r)=> (r||document).querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf=new Intl.NumberFormat('en-IN');
+const fmtN=n=>n==null||n===''?'–':nf.format(n);
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fd=d=>{if(!d)return '–';const [y,m,dd]=d.split('-');return (+dd)+' '+MON[+m-1];};
+const fdl=d=>{if(!d)return '–';const [y,m,dd]=d.split('-');return (+dd)+' '+MON[+m-1]+' '+y;};
+const PARTY={BJP:{n:'BJP',c:'var(--bjp)',k:'bjp'},INC:{n:'INC',c:'var(--inc)',k:'inc'},JDS:{n:'JD(S)',c:'var(--jds)',k:'jds'}};
+const LEANLBL={BJP:'BJP',INC:'INC',JDS:'JD(S)',SPLIT:'Split',CLOSE:'Close',UNK:'Unclear','':'Unclear'};
+const LEANCLS={BJP:'bjp',INC:'inc',JDS:'jds',SPLIT:'split',CLOSE:'close'};
+const FIXLBL={
+ 'placeholder-cleared':['Placeholders such as "Na", "No", "ಇಲ್ಲ" turned into blanks','Answers that only said "none" no longer count as content.'],
+ 'percent-fraction-fixed':['Percentages typed as fractions converted (0.4 → 40%)','Excel had stored 40% as 0.4 in these cells.'],
+ 'ac-name-standardised':['AC names standardised to the target list','For example "Kudachi" → "Kudachi (SC)", matched on AC number.'],
+ 'duplicate-merged':['Duplicate habitation rows merged','Same AC and habitation twice in Master; the later row is kept and blanks are filled from the earlier one.'],
+ 'habitation-spelling-matched':['Habitation spellings matched to the target list','Spelling differences of up to two letters inside the same AC.'],
+ 'duplicate-in-caste':['Habitation repeated inside a category sheet','Counted once in coverage.'],
+ 'percent-date-corrupted':['Percentages Excel turned into dates','Cannot be recovered. Left blank, needs re-entry at the source.'],
+ 'phone-invalid':['Contact numbers that are not 10-digit mobiles','Too short, too long or not starting with 6–9.'],
+ 'percent-sum-off':['Habitations whose caste percentages do not add up','Main castes total below 70% or above 110%.']
+};
+const THEMEORDER=['Roads','Drinking water','Drainage & sanitation','Electricity & street lights','Health','Schools & education','Farming & irrigation','Jobs & livelihood','Housing & land','Transport','Welfare schemes'];
+const TABS=[['overview','Overview'],['master','Master – Final'],['caste','Caste Demographics'],['parties','Political Parties'],['hot','Hotspots & Influencers'],['cps','CPS & Admin Issues'],['quality','Data quality']];
+const TITLES={overview:'Overview',master:'Master – Final',caste:'Caste Demographics & Dynamics',parties:'Political Parties',hot:'Hotspot & Influencer Details',cps:'CPS & Admin Issues',quality:'Data quality'};
+const ICON={
+ home:'<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+ table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
+ users:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5a3 3 0 0 1 0 6M18 14c2 .7 3 2.6 3 6"/>',
+ flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+ pin:'<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+ wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+ trend:'<path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/>',
+ alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
+ vote:'<path d="M4 13l8-9 8 9"/><path d="M6 11v9h12v-9"/><path d="M10 20v-5h4v5"/>',
+ scale:'<path d="M12 3v18M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/>',
+ drop:'<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
+ file:'<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'
+};
+const ic=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]||''}</svg>`;
+const TABALIAS={habs:'master',politics:'parties',issues:'cps',people:'hot'};   // old links keep working
+const normTab=k=>{k=TABALIAS[k]||k;return TABS.some(t=>t[0]===k)?k:null;};
+
+let full=null, ds=null, openDay=null, tab=(location.hash||'#overview').slice(1), openAC=null, loadState='loading';
+let session=null, profile=null, appState=null, knownVersion=-1, stopSub=null, authMsg='', authOk=false, authBusy=false, authEmail='', loadErr='', uploading=false, upState=null, recovery=/type=recovery/.test(location.hash+location.search);
+const isAdmin=()=>!!profile&&profile.role==='admin';
+const G={ac:'',lean:'',caste:''};   // dashboard-wide filters (constituency, lean, caste)
+const filt={ac:'',lean:'',q:'',pq:'',pac:'',pparty:'',iq:'',itheme:'',qtype:'',cq:'',cac:'',ccaste:'',ppq:'',ppac:'',hq:'',hac:'',hfield:''};
+tab=normTab(tab)||'overview';
+
+// ---------- small render helpers ----------
+const dot=c=>`<span class="dot" style="background:${c}"></span>`;
+function legend(items){return `<div class="legend">${items.map(([c,l])=>`<span>${dot(c)}${esc(l)}</span>`).join('')}</div>`;}
+function stack(segs,thin){const t=segs.reduce((a,s)=>a+s.v,0)||1;return `<div class="stack${thin?' thin':''}" role="img" aria-label="${esc(segs.map(s=>s.l+' '+Math.round(s.v/t*100)+'%').join(', '))}">${segs.filter(s=>s.v>0).map(s=>`<i data-tip="${esc(s.l)}: ${s.f||Math.round(s.v/t*100)+'%'}" style="flex:${s.v} 1 0;background:${s.c}"></i>`).join('')}</div>`;}
+function leanSegs(sh){return sh?[['BJP',sh.BJP],['INC',sh.INC],['JDS',sh.JDS]].map(([k,v])=>({v,c:PARTY[k].c,l:PARTY[k].n})):[{v:1,c:'var(--unk)',l:'Unclear'}];}
+function chipLean(k){const kk=LEANCLS[k]||'';return `<span class="chip ${kk}">${esc(LEANLBL[k]||'Unclear')}</span>`;}
+function pips(fl){return `<span class="pips" data-tip="Caste · Parties · Hotspots · CPS &amp; Admin" aria-label="${fl.filter(Boolean).length} of 4 forms">${fl.map(x=>`<i class="${x?'on':''}"></i>`).join('')}</span>`;}
+function kpi(l,v,s,extra,go){return `<div class="card kpi${go?' go':''}"${go?` data-go="${go}" tabindex="0" role="button"`:''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s||''}</div>${extra||''}</div>`;}
+
+// ---------- dashboard-wide filters ----------
+const gActive=()=>!!(G.ac||G.lean||G.caste);
+function scopeOf(f){
+  if(!gActive())return f;
+  const ok=r=>(!G.ac||String(r.acNo)===G.ac)&&(!G.lean||r.leanTop===G.lean)&&(!G.caste||r.castes.some(c=>!c.sub&&c.name===G.caste));
+  return Object.assign({},f,{records:f.records.filter(ok),acs:G.ac?f.acs.filter(a=>String(a.acNo)===G.ac):f.acs,targets:G.ac?f.targets.filter(t=>String(t.acNo)===G.ac):f.targets});
+}
+function rescope(){if(!full)return;ds=scopeOf(full);D=derive(ds);openAC=null;openDay=null;renderTabs();render();}
+function casteNames(){const m={};full.records.forEach(r=>r.castes.forEach(c=>{if(!c.sub&&c.name)m[c.name]=(m[c.name]||0)+1;}));return Object.keys(m).sort((a,b)=>m[b]-m[a]||a.localeCompare(b));}
+const enc=encodeURIComponent;
+// "tab;ac=3;lean=BJP;caste=Lingayat" -> switch tab and set filters (anything not named is cleared)
+function go(spec){
+  const parts=String(spec).split(';');let t=null;const o={};
+  parts.forEach(p=>{const i=p.indexOf('=');if(i<0){if(p)t=p;}else o[p.slice(0,i)]=decodeURIComponent(p.slice(i+1));});
+  G.ac=o.ac||'';G.lean=o.lean||'';G.caste=o.caste||'';filt.itheme=o.theme||'';filt.hfield=o.field||'';
+  if(t&&normTab(t))tab=normTab(t);
+  try{history.replaceState(null,'','#'+tab);}catch(e){}
+  rescope();window.scrollTo({top:0,behavior:'smooth'});
+}
+
+// ---------- derived data ----------
+function derive(d){
+  const D={};
+  D.total=d.targets.length;
+  D.done=d.targets.filter(t=>t.status==='Completed').length;
+  D.prog=d.targets.filter(t=>t.status==='In progress').length;
+  D.byDate={};
+  d.records.forEach(r=>{const k=r.firstDate||r.date;if(k)D.byDate[k]=(D.byDate[k]||0)+1;});
+  const days=[];
+  if(d.firstDay&&d.latest){let t=new Date(d.firstDay+'T12:00:00Z');const end=new Date(d.latest+'T12:00:00Z');while(t<=end){days.push(t.toISOString().slice(0,10));t=new Date(t.getTime()+864e5);}}
+  D.days=days;
+  const submitDays=Object.keys(D.byDate).sort();
+  D.today=D.byDate[d.latest]||0;
+  D.prev=submitDays.length>1?D.byDate[submitDays[submitDays.length-2]]:null;
+  D.prevDay=submitDays.length>1?submitDays[submitDays.length-2]:null;
+  D.warn=d.issues.filter(i=>i.sev==='warn').length;
+  D.contacts=d.records.reduce((a,r)=>a+r.infl.length,0);
+  // lean aggregates
+  const avg=(rs)=>{const x=rs.filter(r=>r.leanShare);if(!x.length)return null;const s={BJP:0,INC:0,JDS:0};x.forEach(r=>{s.BJP+=r.leanShare.BJP;s.INC+=r.leanShare.INC;s.JDS+=r.leanShare.JDS;});for(const k in s)s[k]/=x.length;return {sh:s,n:x.length};};
+  D.leanAll=avg(d.records);
+  D.leanByAC=d.acs.map(a=>({ac:a,...(avg(d.records.filter(r=>r.acNo===a.acNo))||{sh:null,n:0})}));
+  D.leanCount={BJP:0,INC:0,JDS:0,CLOSE:0,'':0};
+  d.records.forEach(r=>{D.leanCount[r.leanTop in D.leanCount?r.leanTop:'']++;});
+  // castes
+  const cm={};
+  d.records.forEach(r=>{const pop=r.cps.pop;r.castes.filter(c=>!c.sub&&c.name&&c.pct!=null).forEach(c=>{
+    const o=cm[c.name]=cm[c.name]||{name:c.name,people:0,habs:0,BJP:0,INC:0,JDS:0,UNK:0};
+    const w=pop?pop*c.pct/100:0;o.people+=w;o.habs++;
+    if(['BJP','INC','JDS'].includes(c.lean))o[c.lean]+=w;
+    else if(c.lean==='SPLIT'){const ps=c.partiesMentioned.length?c.partiesMentioned:['BJP','INC'];ps.forEach(p=>o[p]+=w/ps.length);}
+    else o.UNK+=w;});});
+  D.castes=Object.values(cm).sort((a,b)=>b.people-a.people);
+  // themes
+  const th={};const thAC={};
+  d.records.forEach(r=>(r.cps.themes||[]).forEach(t=>{th[t]=(th[t]||0)+1;(thAC[r.acNo]=thAC[r.acNo]||{})[t]=(thAC[r.acNo][t]||0)+1;}));
+  D.themes=th;D.themesAC=thAC;D.withIssues=d.records.filter(r=>r.cps.issues).length;
+  // staff x date
+  D.staff=d.acs.map(a=>{const m={};d.records.filter(r=>r.acNo===a.acNo).forEach(r=>{const k=r.firstDate||r.date;m[k]=(m[k]||0)+1;});return {a,m};});
+  // section completion (as marked in the workbook) and what Master actually contains
+  D.secDone=[0,1,2,3].map(i=>d.targets.filter(t=>t.flags[i]).length);
+  D.secEvid=[0,1,2,3].map(i=>d.targets.filter(t=>t.evidence&&t.evidence[i]).length);
+  D.master=d.targets.filter(t=>t.inMaster).length;
+  D.fromFlag=(d.coverageSource||[]).some(x=>x==='top-sheet-flag');
+  D.secAC=d.acs.map(a=>{const ts=d.targets.filter(t=>t.acNo===a.acNo);return {a,target:ts.length,done:[0,1,2,3].map(i=>ts.filter(t=>t.flags[i]).length)};});
+  // caste mix per constituency (share of surveyed population)
+  D.casteAC={};D.acPop={};
+  d.records.forEach(r=>{const pop=r.cps.pop;if(!pop)return;D.acPop[r.acNo]=(D.acPop[r.acNo]||0)+pop;r.castes.filter(c=>!c.sub&&c.name&&c.pct!=null).forEach(c=>{const o=D.casteAC[r.acNo]=D.casteAC[r.acNo]||{};o[c.name]=(o[c.name]||0)+pop*c.pct/100;});});
+  return D;
+}
+let D=null;
+
+// ---------- tabs ----------
+function renderTabs(){
+  const on=!!ds;
+  $('#tabs').hidden=!on;$('#app').classList.toggle('signedout',!on);
+  $('#ptitle').textContent=on?TITLES[tab]:'LSA Habitation Dashboard';
+  if(!on){$('#dq').innerHTML='';$('#gbar').hidden=true;return;}
+  const cnt={master:ds.records.length,caste:D.secDone[0],parties:D.secDone[1],hot:D.secDone[2],cps:D.secDone[3]};
+  const NAV=[['overview','home'],['master','table'],'Survey sections',['caste','users'],['parties','flag'],['hot','pin'],['cps','wrench']];
+  const SHORT={overview:'Overview',master:'Master – Final',caste:'Caste Demographics',parties:'Political Parties',hot:'Hotspots & Influencers',cps:'CPS & Admin Issues'};
+  $('#tabs').innerHTML=NAV.map(x=>typeof x==='string'?`<div class="navlbl">${x}</div>`:`<button class="tab" role="tab" aria-selected="${x[0]===tab}" data-tab="${x[0]}" ${x[0]!=='overview'&&x[0]!=='master'?`data-tip="${esc(TITLES[x[0]])}: ${cnt[x[0]]} of ${D.total} marked complete"`:''}>${ic(x[1])}<span class="t">${SHORT[x[0]]}</span>${cnt[x[0]]!==undefined?`<span class="n">${cnt[x[0]]}</span>`:''}</button>`).join('');
+  // data quality lives on its own, bottom left, away from the presentable tabs
+  const warn=full.issues.filter(i=>i.sev==='warn').length,auto=Object.entries(full.fixes||{}).filter(([k])=>FIXLBL[k]&&!['phone-invalid','percent-sum-off','percent-date-corrupted'].includes(k)).reduce((a,[,v])=>a+v,0);
+  $('#dq').innerHTML=`<button class="tab dqcard ${warn?'bad':''}" role="tab" aria-selected="${tab==='quality'}" data-tab="quality"><span class="dh"><i></i>Data quality</span><span class="dv">${warn?warn:'All clear'}${warn?'<small>to fix at source</small>':''}</span><span class="ds">${fmtN(auto)} fixes applied automatically</span><span class="go">Open details →</span></button>`;
+  renderGbar();
+}
+function renderGbar(){
+  const g=$('#gbar');
+  if(!ds||tab==='quality'){g.hidden=true;g.innerHTML='';return;}
+  g.hidden=false;g.className='gbar';
+  const L=[['','All'],['BJP','BJP'],['INC','INC'],['JDS','JD(S)'],['CLOSE','Close']];
+  g.innerHTML=`<label>Constituency <select id="gac" aria-label="Constituency"><option value="">All (${full.acs.length})</option>${full.acs.map(a=>`<option value="${a.acNo}" ${G.ac==String(a.acNo)?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>
+   <div class="seg" role="group" aria-label="Estimated lean">${L.map(([k,l])=>`<button type="button" data-glean="${k}" aria-pressed="${G.lean===k}">${k&&PARTY[k]?dot(PARTY[k].c):''}${l}</button>`).join('')}</div>
+   <label>Caste <select id="gcs" aria-label="Caste"><option value="">Any</option>${casteNames().map(n=>`<option ${G.caste===n?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
+   ${gActive()?`<button class="btn sm" data-act="clearg">Clear filters</button>`:''}
+   <span class="gcount"><b>${ds.records.length}</b> of ${full.records.length} habitations</span>`;
+}
+function setTab(k){tab=k;openDay=null;try{history.replaceState(null,'','#'+k);}catch(e){}renderTabs();render();window.scrollTo({top:0});}
+
+// ---------- overview ----------
+function viewOverview(){
+  const pct=Math.round(D.done/D.total*100);
+  const delta=D.prev==null?'':(D.today-D.prev>=0?'+':'')+(D.today-D.prev)+' vs '+fd(D.prevDay);
+  const staffCount=ds.acs.filter(a=>a.submitted>0).length;
+  const pp=D.prog/D.total*100,pd=D.done/D.total*100;
+  const k=`<div class="card hero">
+   <div class="ring" role="img" aria-label="${pct}% complete"><svg viewBox="0 0 120 120"><circle class="bg" cx="60" cy="60" r="52" pathLength="100"/><circle class="pg" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${pp} 100" stroke-dashoffset="-${pd}" style="stroke-linecap:butt"/><circle class="fg" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${pd} 100"/></svg><div class="mid"><b>${pct}%</b><span>complete</span></div></div>
+   <div><div class="eyebrow">Overall progress${G.ac?' · '+esc(ds.acs[0]?ds.acs[0].name:''):''}</div>
+    <div class="big"><b>${D.done}</b> <small>of ${D.total}</small> <span style="font-size:18px;font-weight:500;color:var(--ink2)">habitations completed</span></div>
+    <div class="sub">${pct}% of target · ${D.prog} in progress${D.fromFlag?` · ${D.master} with data in Master`:''}</div>
+    <div class="hstats">
+     <div class="hstat"><div class="l">Submitted ${fd(ds.latest)}</div><div class="v">${D.today}</div><div class="s">${delta||'latest day in the file'}</div></div>
+     <div class="hstat"><div class="l">Field staff reporting</div><div class="v">${staffCount} <small style="font-size:13px;color:var(--muted);font-weight:500">of ${ds.acs.length}</small></div><div class="s">one LSA per constituency</div></div>
+     <div class="hstat"><div class="l">Habitations with data</div><div class="v">${ds.records.length}</div><div class="s">rows in Master – Final</div></div>
+    </div></div></div>`;
+  const ins=insights();
+  const insHtml=ins.length?`<div class="secH"><h2>Key insights</h2><span class="sub">Select any card to explore it</span></div><div class="ins">${ins.map(i=>`<button type="button" class="insc ${i.tone}" data-go="${i.go}"><span class="ic">${ic(i.icon)}</span><span><span class="it">${esc(i.t)}</span><span class="ix" style="display:block">${i.x}</span><span class="ia">${esc(i.a||'Explore')} →</span></span></button>`).join('')}</div>`:'';
+  // per-day chart
+  const max=Math.max(1,...D.days.map(x=>D.byDate[x]||0));
+  const W=Math.max(640,D.days.length*40+40),H=190,pl=28,pb=26,pt=14;const bw=Math.min(24,(W-pl)/Math.max(1,D.days.length)-8);
+  const ticks=[0,Math.ceil(max/2),max].filter((v,i,a)=>a.indexOf(v)===i);
+  let svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Habitations submitted per day">`;
+  ticks.forEach(t=>{const y=H-pb-(H-pb-pt)*t/max;svg+=`<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${pl-6}" y="${y+4}" text-anchor="end">${t}</text>`;});
+  D.days.forEach((dd,i)=>{const v=D.byDate[dd]||0;const x=pl+8+i*((W-pl-8)/D.days.length)+((W-pl-8)/D.days.length-bw)/2;const h=(H-pb-pt)*v/max;const y=H-pb-h;
+    svg+=`<g class="day${openDay===dd?' sel':''}" data-day="${dd}" tabindex="0" role="button" data-tip="${fd(dd)}: ${v} habitation${v===1?'':'s'}${v?' — select to list them':''}"><rect x="${x}" y="${H-pb-(H-pb-pt)}" width="${bw}" height="${H-pb-pt}" fill="transparent"/>${v?`<path d="M${x},${H-pb}V${y+4}a4,4 0 0 1 4,-4h${bw-8}a4,4 0 0 1 4,4V${H-pb}z" fill="${dd===ds.latest?'var(--seq)':'color-mix(in srgb,var(--seq) 55%,var(--surface))'}"/><text x="${x+bw/2}" y="${y-4}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${v}</text>`:''}<text x="${x+bw/2}" y="${H-8}" text-anchor="middle">${fd(dd)}</text></g>`;});
+  svg+=`<line x1="${pl}" x2="${W}" y1="${H-pb}" y2="${H-pb}" stroke="var(--axis)"/></svg>`;
+  const perDay=`<div class="card"><h2>Habitations submitted per day</h2><p class="note">Counted once per habitation on the day it first appears in Master. Select a day to see which habitations came in.</p><div class="scroll">${svg}</div>${dayPanel()}</div>`;
+  // forms
+  const f=ds.catCounts;const SECTAB=['caste','parties','hot','cps'];const forms=Object.keys(f).map((k2,i)=>{const done=ds.targets.filter(t=>t.flags[i]).length;return `<div class="row go" data-go="${SECTAB[i]};${G.ac?'ac='+G.ac:''}" tabindex="0" role="button" data-tip="Open ${esc(SECNAME[i])}" style="grid-template-columns:110px minmax(0,1fr) auto"><div class="nm"><b>${esc(k2)}</b></div><div class="bar" style="margin:0"><i style="width:${done/D.total*100}%;background:var(--done)"></i></div><div class="num">${done} / ${D.total}</div></div>`;}).join('');
+  const formsC=`<div class="card"><h2>Forms received</h2><p class="note">A habitation is complete when all four forms are in. Select a form to open its tab.</p>${forms}</div>`;
+  // AC progress
+  const acRows=ds.acs.map(a=>{const rem=a.target-a.started;const part=a.started-a.completed;return `<div class="row click" data-ac="${a.acNo}" tabindex="0" role="button" aria-expanded="${openAC===a.acNo}"><div class="nm"><b>${esc(a.name)}</b><span>${esc(a.staff||'No submissions yet')}</span></div>${stack([{v:a.completed,c:'var(--done)',l:'Completed',f:a.completed},{v:part,c:'var(--prog)',l:'In progress',f:part},{v:rem,c:'var(--todo)',l:'Not started',f:rem}])}<div class="num"><b style="color:var(--ink)">${a.completed}</b> / ${a.target}</div></div>`+(openAC===a.acNo?remaining(a):'');}).join('');
+  const acC=`<div class="card"><h2>Progress by assembly constituency</h2><p class="note">Select a row to see which target habitations are still pending, or focus the whole dashboard on one constituency.</p>${legend([['var(--done)','Completed'],['var(--prog)','In progress'],['var(--todo)','Not started']])}${acRows}</div>`;
+  // heat
+  const dayCols=D.days;let mx=1;D.staff.forEach(s=>Object.values(s.m).forEach(v=>mx=Math.max(mx,v)));
+  let heat=`<div class="heat" style="grid-template-columns:minmax(110px,150px) repeat(${dayCols.length},minmax(30px,1fr))"><div></div>${dayCols.map(x=>`<div class="h">${fd(x)}</div>`).join('')}`;
+  D.staff.forEach(s=>{heat+=`<div class="r">${esc(s.a.name)}</div>`+dayCols.map(x=>{const v=s.m[x]||0;const a=v?(.18+.82*v/mx):0;return `<div class="c" data-tip="${esc(s.a.name)} · ${fd(x)}: ${v}" style="${v?`background:color-mix(in srgb,var(--seq) ${Math.round(a*100)}%,var(--surface));color:${a>.55?'#fff':'var(--ink)'}`:''}">${v||''}</div>`;}).join('');});
+  heat+='</div>';
+  const heatC=`<div class="card"><h2>Who submitted what, by day</h2><p class="note">Habitations per field staff per day. Blank days are days with no Master entry.</p><div class="scroll">${heat}</div></div>`;
+  // section completion by constituency
+  let sh=`<div class="heat" style="grid-template-columns:minmax(110px,150px) repeat(5,minmax(64px,1fr))"><div></div>${['Caste','Parties','Hotspots','CPS & Admin','All four'].map(x=>`<div class="h">${x}</div>`).join('')}`;
+  const tot=[0,0,0,0,0];let tt=0;
+  D.secAC.forEach(s=>{tt+=s.target;sh+=`<div class="r">${esc(s.a.name)}</div>`+[...s.done,s.a.completed].map((v,i)=>{tot[i]+=v;const al=s.target?v/s.target:0;return `<div class="c" data-go="${['caste','parties','hot','cps','master'][i]};ac=${s.a.acNo}" data-tip="${esc(s.a.name)} · ${['Caste','Parties','Hotspots','CPS & Admin','All four'][i]}: ${v} of ${s.target} — select to open" style="${v?`background:color-mix(in srgb,var(--done) ${Math.round((.18+.82*al)*100)}%,var(--surface));color:${al>.55?'#fff':'var(--ink)'}`:''}">${v}</div>`;}).join('');});
+  sh+=`<div class="r"><b>Total</b></div>`+tot.map(v=>`<div class="c" style="background:var(--wash);color:var(--ink);font-weight:600">${v}</div>`).join('')+'</div>';
+  const secC=`<div class="card"><h2>Section completion by constituency</h2><p class="note">Habitations marked complete for each of the four sections, out of ${tt} target habitations${D.fromFlag?' (the 1/0 marks in the Top 30 sheet)':''}. "All four" is the number fully complete.</p><div class="scroll">${sh}</div></div>`;
+  return k+insHtml+perDay+`<div class="grid2e">${formsC}${secC}</div>${acC}${heatC}`;
+}
+function dayPanel(){
+  if(!openDay)return '';
+  const rs=ds.records.filter(r=>(r.firstDate||r.date)===openDay);
+  return `<div style="border-top:1px solid var(--grid);margin-top:10px;padding-top:10px"><div class="note" style="margin:0 0 6px"><b style="color:var(--ink)">${fdl(openDay)}</b> · ${rs.length} habitation${rs.length===1?'':'s'} first submitted</div><div class="chips">${rs.map(r=>`<span class="chip" data-rec="${r.id}" tabindex="0" role="button" data-tip="${esc(r.ac)} · ${esc(r.by)}">${esc(r.hab)}</span>`).join('')||'<span class="sub">None on this day.</span>'}</div></div>`;
+}
+function insights(){
+  const out=[],n=ds.records.length;if(!n)return out;
+  const pc=x=>Math.round(x*100);
+  if(ds.acs.length>1){
+    const arr=ds.acs.map(a=>({a,p:a.target?a.completed/a.target:0})).sort((x,y)=>y.p-x.p),b=arr[0],w=arr[arr.length-1];
+    if(b.p>w.p){
+      out.push({tone:'good',icon:'trend',t:'Furthest ahead',x:`<b>${esc(b.a.name)}</b> has completed ${b.a.completed} of ${b.a.target} habitations (${pc(b.p)}%).`,go:`overview;ac=${b.a.acNo}`,a:'Focus on it'});
+      out.push({tone:'warn',icon:'alert',t:'Needs the most push',x:`<b>${esc(w.a.name)}</b> is at ${pc(w.p)}%, with ${w.a.target-w.a.completed} habitations still to finish.`,go:`overview;ac=${w.a.acNo}`,a:'See what is pending'});
+    }
+  }
+  const c=D.leanCount,lk=['BJP','INC','JDS'].sort((x,y)=>c[y]-c[x]);
+  if(c[lk[0]]>0)out.push({tone:'info',icon:'vote',t:'Estimated lean',x:`<b>${PARTY[lk[0]].n}</b> leads in ${c[lk[0]]} of ${n} habitations (${pc(c[lk[0]]/n)}%), then ${PARTY[lk[1]].n} with ${c[lk[1]]}.`,go:`master;lean=${lk[0]}${G.ac?';ac='+G.ac:''}`,a:'Show those habitations'});
+  if(c.CLOSE>0)out.push({tone:'warn',icon:'scale',t:'Too close to call',x:`<b>${c.CLOSE}</b> habitation${c.CLOSE===1?' is':'s are'} split almost evenly between parties.`,go:`master;lean=CLOSE${G.ac?';ac='+G.ac:''}`,a:'Review them'});
+  const ct=D.castes[0];
+  if(ct){const dom=['BJP','INC','JDS'].sort((x,y)=>ct[y]-ct[x])[0],kn=ct.BJP+ct.INC+ct.JDS;
+    out.push({tone:'info',icon:'users',t:'Largest caste group',x:`<b>${esc(ct.name)}</b>: about ${fmtN(Math.round(ct.people))} people across ${ct.habs} habitations${kn?`, mostly leaning ${PARTY[dom].n}`:''}.`,go:`caste;caste=${enc(ct.name)}${G.ac?';ac='+G.ac:''}`,a:'Break it down'});}
+  const th=Object.entries(D.themes).sort((a,b)=>b[1]-a[1])[0];
+  if(th)out.push({tone:'info',icon:'drop',t:'Most reported local issue',x:`<b>${esc(th[0])}</b> comes up in ${th[1]} of ${n} habitations.`,go:`cps;theme=${enc(th[0])}${G.ac?';ac='+G.ac:''}`,a:'Read the reports'});
+  if(D.fromFlag&&!G.lean&&!G.caste){const gap=ds.targets.filter(t=>t.flags.every(Boolean)&&!t.inMaster).length;
+    if(gap)out.push({tone:'warn',icon:'file',t:'Marked complete, but not in Master',x:`<b>${gap}</b> habitation${gap===1?' is':'s are'} ticked complete in the target list without a row in Master – Final.`,go:'quality',a:'Open data quality'});}
+  return out.slice(0,6);
+}
+function remaining(a){
+  const rs=ds.targets.filter(t=>t.acNo===a.acNo&&t.status!=='Completed').sort((x,y)=>(y.voters||0)-(x.voters||0));
+  if(!rs.length)return `<div class="note" style="padding:6px 8px">Every target habitation in ${esc(a.name)} is complete.</div>`;
+  return `<div style="padding:4px 8px 10px"><div class="note" style="margin:0 0 6px">${rs.length} pending, largest first (by voters)</div><div class="chips"><span class="chip done" data-go="overview;ac=${a.acNo}" tabindex="0" role="button">Focus the dashboard on ${esc(a.name)} →</span>${rs.map(t=>`<span class="chip ${t.status==='In progress'?'prog':''}" data-tip="${fmtN(t.voters)} voters · ${t.status} (${t.flags.filter(Boolean).length}/4 forms)">${esc(t.village)}</span>`).join('')}</div></div>`;
+}
+
+// ---------- habitations ----------
+function filteredRecs(){
+  const q=filt.q.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.ac||String(r.acNo)===filt.ac)&&(!filt.lean||(filt.lean==='UNK'?!r.leanTop:r.leanTop===filt.lean))&&(!q||(r.hab+' '+r.ac+' '+r.by+' '+r.cps.issues+' '+r.cps.polScenario+' '+r.castes.map(c=>c.name).join(' ')).toLowerCase().includes(q)));
+}
+function viewMaster(){return `<div class="card" style="background:var(--wash);box-shadow:none"><div class="sub"><b>Master – Final.</b> One row per habitation with its answers from all four sections. Select a row to see the complete record: castes, party positions, hotspots and local issues.</div></div>`+viewHabs();}
+function viewHabs(){
+  const rs=filteredRecs();
+  const tools=`<div class="tools"><input type="search" id="q" placeholder="Search habitation, staff, caste or issue text (Kannada works)" value="${esc(filt.q)}" aria-label="Search habitations">
+   <span class="sub">${rs.length} of ${ds.records.length}</span></div>`;
+  const rows=rs.map(r=>{const top=[...r.castes].filter(c=>!c.sub&&c.name&&c.pct!=null).sort((a,b)=>b.pct-a.pct)[0];
+    const t=ds.targets.find(x=>x.acNo===r.acNo&&x.village===r.hab);
+    return `<tr class="click" data-rec="${r.id}" tabindex="0"><td><b>${esc(r.hab)}</b><div class="sub">${esc(r.ac)}</div></td><td>${fd(r.date)}<div class="sub">${esc(r.by)}</div></td><td class="n">${fmtN(r.cps.pop)}</td><td class="mini">${stack(leanSegs(r.leanShare),true)}<div style="margin-top:4px">${chipLean(r.leanTop)}</div></td><td>${top?esc(top.name)+`<div class="sub">${Math.round(top.pct)}%</div>`:'–'}</td><td><div class="chips">${(r.cps.themes||[]).slice(0,3).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div></td><td>${t?pips(t.flags):''}${r.missing.length?`<div class="sub" style="color:var(--warn)">blank: ${esc(r.missing.join(', '))}</div>`:''}</td></tr>`;}).join('');
+  return `<div class="card" style="padding:12px 16px">${tools}</div><div class="tbl"><table><thead><tr><th>Habitation</th><th>Submitted</th><th class="n">Population</th><th>Lean (est.)</th><th>Largest caste</th><th>Top issues</th><th>Forms</th></tr></thead><tbody>${rows||'<tr><td colspan="7" class="sub" style="padding:24px">No habitations match.</td></tr>'}</tbody></table></div>`;
+}
+
+// ---------- politics ----------
+function viewParties(){
+  const c=D.leanCount;
+  const k=`<div class="kpis">${[['BJP','BJP-leaning',c.BJP],['INC','INC-leaning',c.INC],['JDS','JD(S)-leaning',c.JDS],['CLOSE','Too close to call',c.CLOSE]].map(([key,l,v])=>kpi(`<span class="dot" style="background:${PARTY[key]?PARTY[key].c:'var(--close)'}"></span> ${l}`,v,`habitations of ${ds.records.length}`,'',`master;lean=${key}${G.ac?';ac='+G.ac:''}`)).join('')}</div>`;
+  const lg=legend([[PARTY.BJP.c,'BJP'],[PARTY.INC.c,'INC'],[PARTY.JDS.c,'JD(S)']]);
+  const pctf=s=>`BJP ${Math.round(s.BJP)}% · INC ${Math.round(s.INC)}% · JD(S) ${Math.round(s.JDS)}%`;
+  const all=D.leanAll?`<div style="margin-bottom:14px">${stack(leanSegs(D.leanAll.sh))}<div class="sub" style="margin-top:6px">${pctf(D.leanAll.sh)} · average of ${D.leanAll.n} habitations</div></div>`:'';
+  const byAC=D.leanByAC.map(x=>`<div class="row go" data-go="parties;ac=${x.ac.acNo}" tabindex="0" role="button" data-tip="Focus the dashboard on ${esc(x.ac.name)}" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr) auto"><div class="nm"><b>${esc(x.ac.name)}</b><span>${x.n} habitation${x.n===1?'':'s'}</span></div>${stack(leanSegs(x.sh))}<div class="num">${x.sh?Math.round(Math.max(x.sh.BJP,x.sh.INC,x.sh.JDS))+'% '+['BJP','INC','JDS'].sort((a,b)=>x.sh[b]-x.sh[a])[0].replace('JDS','JD(S)'):'–'}</div></div>`).join('');
+  const how=`<div class="card"><h2>Estimated lean by constituency</h2><p class="note">Each caste's share of the habitation × the party it is said to lean towards. Castes listed as split between parties share their weight equally.</p>${lg}${all}${byAC}</div>`;
+  const note=`<div class="card" style="background:var(--wash);box-shadow:none"><div class="sub"><b>How to read this.</b> Lean is worked out from the free-text inclination column in Kannada and English by keyword matching, so it is an estimate for scanning, not a vote forecast. Open any habitation to see the original wording next to what it was classed as.</div></div>`;
+  return secStrip(1)+k+`<div class="grid2e">${how}${positionsCard()}</div>`+partyTable()+note;
+}
+
+// ---------- the four survey sections (each has its own tab) ----------
+const SECNAME=['Caste Demographics & Dynamics','Political Parties','Hotspot & Influencer Details','CPS & Admin Issues'];
+function secStrip(i){
+  const done=D.secDone[i],pc=D.total?Math.round(done/D.total*100):0;
+  return `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline"><h2 style="margin:0;font-size:16px">${SECNAME[i]}</h2><div class="sub"><b style="color:var(--ink)">${done}</b> of ${D.total} target habitations marked complete (${pc}%)${D.fromFlag?` · ${D.secEvid[i]} with answers in Master`:''}</div></div><div class="bar" role="img" aria-label="${pc}% complete"><i style="width:${pc}%;background:var(--done)"></i></div></div>`;
+}
+const emptyRow=(n,t)=>`<tr><td colspan="${n}" class="sub" style="padding:24px">${t||'No habitations match.'}</td></tr>`;
+const rowHead=r=>`<td><b>${esc(r.hab)}</b><div class="sub">${esc(r.ac)}</div></td>`;
+const rowAttr=r=>`class="click" data-rec="${r.id}" tabindex="0"`;
+function countVals(vals){const m=new Map();vals.forEach(v=>{const k=String(v).toLowerCase().replace(/\s+/g,' ').trim();if(!k)return;const o=m.get(k)||{v:String(v).trim(),n:0};o.n++;m.set(k,o);});return [...m.values()].sort((a,b)=>b.n-a.n);}
+
+// --- Caste Demographics & Dynamics ---
+function casteLeanCard(){
+    const maxP=Math.max(1,...D.castes.slice(0,10).map(x=>x.people));
+  const cs=D.castes.slice(0,10).map(x=>{const known=x.BJP+x.INC+x.JDS+x.UNK||1;return `<div class="row go" data-go="caste;caste=${enc(x.name)}${G.ac?';ac='+G.ac:''}" tabindex="0" role="button" data-tip="Filter the dashboard to ${esc(x.name)}" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr) auto"><div class="nm"><b>${esc(x.name)}</b><span>${x.habs} habitation${x.habs===1?'':'s'}</span></div>${stack([{v:x.BJP,c:PARTY.BJP.c,l:'BJP'},{v:x.INC,c:PARTY.INC.c,l:'INC'},{v:x.JDS,c:PARTY.JDS.c,l:'JD(S)'},{v:x.UNK,c:'var(--unk)',l:'Unclear'}])}<div class="num">${x.people>=1000?fmtN(Math.round(x.people/100)*100):Math.round(x.people)} people</div></div>`;}).join('');
+  const caste=`<div class="card"><h2>How each caste group leans</h2><p class="note">Ten largest groups by estimated people (caste % × habitation population). Select a group to filter the whole dashboard to it.</p>${legend([[PARTY.BJP.c,'BJP'],[PARTY.INC.c,'INC'],[PARTY.JDS.c,'JD(S)'],['var(--unk)','Unclear']])}${cs}</div>`;
+  return caste;
+}
+function filteredCaste(){
+  const q=filt.cq.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.cac||String(r.acNo)===filt.cac)&&(!filt.ccaste||r.castes.some(c=>c.name===filt.ccaste))&&(!q||(r.hab+' '+r.ac+' '+r.castes.map(c=>c.name+' '+c.leanText).join(' ')).toLowerCase().includes(q)));
+}
+function viewCaste(){
+  const unk=new Set(),all=new Set();
+  ds.records.forEach(r=>r.castes.forEach(c=>{if(c.name){all.add(c.name);if(!c.known)unk.add(c.name);}}));
+  const inView=new Set(ds.records.map(r=>r.ac+'|'+r.hab));const fixes=ds.issues.filter(i=>i.sev==='warn'&&(i.type==='percent-sum-off'||i.type==='percent-date-corrupted')&&(!gActive()||inView.has(i.ac+'|'+i.hab))).length;
+  const k=`<div class="kpis">${kpi('Caste groups recorded',D.castes.length,'main castes, spellings standardised')}${kpi('Names not standardised',unk.size,unk.size?'shown as written by staff':'all recognised')}${kpi('Percentages to fix',fixes,fixes?'totals off, or turned into dates':'all clear')}${kpi('Habitations with caste data',ds.records.filter(r=>r.castes.some(c=>!c.sub&&c.name)).length,`of ${ds.records.length} in Master`)}</div>`;
+  const top=D.castes.slice(0,8);
+  let h=`<div class="heat" style="grid-template-columns:minmax(110px,150px) repeat(${top.length},minmax(48px,1fr))"><div></div>${top.map(c=>`<div class="h" style="font-size:10.5px;line-height:1.2">${esc(c.name)}</div>`).join('')}`;
+  ds.acs.forEach(a=>{const tot=D.acPop[a.acNo]||0;h+=`<div class="r">${esc(a.name)}</div>`+top.map(c=>{const w=((D.casteAC[a.acNo]||{})[c.name])||0,p=tot?w/tot*100:0,al=Math.min(1,p/60);return `<div class="c${G.caste===c.name&&G.ac==String(a.acNo)?' on':''}" data-go="caste;ac=${a.acNo};caste=${enc(c.name)}" data-tip="${esc(a.name)} · ${esc(c.name)}: ${Math.round(p)}% of surveyed population — select to filter" style="${p>=1?`background:color-mix(in srgb,var(--seq) ${Math.round((.15+.85*al)*100)}%,var(--surface));color:${al>.55?'#fff':'var(--ink)'}`:''}">${p>=1?Math.round(p)+'%':''}</div>`;}).join('');});
+  h+='</div>';
+  const mix=`<div class="card"><h2>Caste mix by constituency</h2><p class="note">Share of the surveyed population (caste % × habitation population) in each constituency, for the eight largest groups. Select a cell to filter to that constituency and caste.</p><div class="scroll">${h}</div></div>`;
+  const names=[...all].sort((a,b)=>a.localeCompare(b));
+  const rs=filteredCaste();
+  const chip=c=>`<span class="chip ${LEANCLS[c.lean]||''}" data-tip="${esc(c.leanText||'inclination not stated')}">${esc(c.name||'(unnamed)')} ${c.pct==null?'?':Math.round(c.pct)+'%'}</span>`;
+  const rows=rs.map(r=>{const main=r.castes.filter(c=>!c.sub).sort((a,b)=>(b.pct||0)-(a.pct||0)),subs=r.castes.filter(c=>c.sub);
+    return `<tr ${rowAttr(r)}>${rowHead(r)}<td><div class="chips kn" lang="kn">${main.map(chip).join('')||'–'}</div>${subs.length?`<div class="chips kn" lang="kn" style="margin-top:4px"><span class="sub">Sub-castes</span>${subs.map(chip).join('')}</div>`:''}</td><td class="mini">${stack(leanSegs(r.leanShare),true)}<div style="margin-top:4px">${chipLean(r.leanTop)}</div></td><td class="n ${r.pctSum&&(r.pctSum<70||r.pctSum>110)?'sev-warn':''}">${r.pctSum?r.pctSum+'%':'–'}</td></tr>`;}).join('');
+  const tools=`<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="cq" placeholder="Search habitation, caste or inclination text" value="${esc(filt.cq)}" aria-label="Search castes"><span class="sub">${rs.length} of ${ds.records.length}</span></div><div style="margin-top:10px">${legend([[PARTY.BJP.c,'leans BJP'],[PARTY.INC.c,'leans INC'],[PARTY.JDS.c,'leans JD(S)'],['var(--close)','split between parties']])}<div class="sub" style="margin-top:-6px">Chips show each caste's share of the habitation, coloured by the party it leans towards. Hover for the inclination as written.</div></div></div>`;
+  return secStrip(0)+k+`<div class="grid2e">${casteLeanCard()}${mix}</div>`+tools+`<div class="tbl"><table style="min-width:820px"><thead><tr><th>Habitation</th><th>Castes and sub-castes</th><th>Lean (est.)</th><th class="n">Caste % total</th></tr></thead><tbody>${rows||emptyRow(4)}</tbody></table></div>`;
+}
+
+// --- Political Parties ---
+function positionsCard(){
+  const defs=[['BJP','bjpPos',PARTY.BJP.c],['INC','incPos',PARTY.INC.c],['JD(S)','jdsPos',PARTY.JDS.c]];
+  const n=ds.records.length;
+  const blocks=defs.map(([nm,key,c])=>{const vals=ds.records.map(r=>r.parties[key]).filter(Boolean),cv=countVals(vals),top=cv.slice(0,4),more=cv.slice(4).reduce((a,x)=>a+x.n,0),mx=Math.max(1,...top.map(x=>x.n));
+    return `<div style="margin-bottom:12px"><div style="display:flex;gap:8px;align-items:center;margin-bottom:2px">${dot(c)}<b>${nm}</b><span class="sub">${vals.length} of ${n} habitations gave a position</span></div>${top.map(x=>`<div class="row" style="grid-template-columns:minmax(110px,190px) minmax(0,1fr) auto;padding:5px 0"><div class="nm kn" lang="kn"><span>${esc(x.v)}</span></div><div class="bar" style="margin:0;background:var(--wash)"><i style="width:${x.n/mx*100}%;background:${c}"></i></div><div class="num">${x.n}</div></div>`).join('')||'<div class="sub">No answers yet.</div>'}${more?`<div class="sub">+ ${more} other answers</div>`:''}</div>`;}).join('');
+  const oth=countVals(ds.records.map(r=>r.parties.othParty).filter(Boolean));
+  return `<div class="card"><h2>Position recorded for each party</h2><p class="note">The answers exactly as the field staff wrote them (for example "1st position"), counted as they are. Only the most common answers are listed; open a habitation for the full text.</p>${blocks}<div class="sub"><b style="color:var(--ink)">Other parties</b>: ${oth.length?oth.slice(0,6).map(x=>`${esc(x.v)} (${x.n})`).join(', ')+(oth.length>6?` and ${oth.length-6} more`:''):'none recorded'}</div></div>`;
+}
+function filteredParties(){
+  const q=filt.ppq.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.ppac||String(r.acNo)===filt.ppac)&&(!q||(r.hab+' '+r.ac+' '+Object.values(r.parties).join(' ')).toLowerCase().includes(q)));
+}
+function partyTable(){
+  const rs=filteredParties();
+  const cell=(pos,lead,cst)=>`<td class="kn" lang="kn">${pos?esc(pos):'<span class="sub">–</span>'}${lead?`<div class="q clamp">${esc(lead)}</div>`:''}${cst?`<div class="q clamp">Castes: ${esc(cst)}</div>`:''}</td>`;
+  const rows=rs.map(r=>{const P=r.parties;return `<tr ${rowAttr(r)}>${rowHead(r)}${cell(P.bjpPos,P.bjpLead,P.bjpCastes)}${cell(P.incPos,P.incLead,P.incCastes)}${cell(P.jdsPos,P.jdsLead,P.jdsCastes)}<td class="kn" lang="kn">${P.othParty?`<b>${esc(P.othParty)}</b>`:'<span class="sub">–</span>'}${P.othPos?`<div class="q">${esc(P.othPos)}</div>`:''}</td></tr>`;}).join('');
+  return `<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="ppq" placeholder="Search habitation, leader, caste or remark text" value="${esc(filt.ppq)}" aria-label="Search parties"><span class="sub">${rs.length} of ${ds.records.length}</span></div></div><div class="tbl"><table style="min-width:900px"><thead><tr><th>Habitation</th><th>BJP</th><th>INC</th><th>JD(S)</th><th>Other party</th></tr></thead><tbody>${rows||emptyRow(5)}</tbody></table></div>`;
+}
+
+// --- Hotspot & Influencer Details ---
+const HOTF=[['temples','Temples, deities, mathas'],['festivals','Festivals'],['apolitical','Apolitical individuals'],['media','Media and journalists'],['social','Social-media influencers'],['ngos','NGOs'],['assoc','Caste associations'],['unions','Labour unions'],['rwa','Resident welfare associations']];
+function filteredHot(){
+  const q=filt.hq.trim().toLowerCase();
+  return ds.records.filter(r=>(!filt.hac||String(r.acNo)===filt.hac)&&(!filt.hfield||r.hot[filt.hfield])&&(!q||(r.hab+' '+r.ac+' '+Object.values(r.hot).join(' ')).toLowerCase().includes(q)));
+}
+function viewHot(){
+  const n=ds.records.length,recs=ds.records;
+  const cnt=HOTF.map(([k,l])=>({k,l,v:recs.filter(r=>r.hot[k]).length}));
+  const some=(...ks)=>recs.filter(r=>ks.some(k=>r.hot[k])).length;
+  const k=`<div class="kpis">${kpi('Temples or festivals',some('temples','festivals'),`habitations of ${n}`)}${kpi('Apolitical individuals',some('apolitical'),`habitations of ${n}`)}${kpi('Media or social media',some('media','social'),`habitations of ${n}`)}${kpi('NGOs, associations, unions',some('ngos','assoc','unions','rwa'),`habitations of ${n}`)}</div>`;
+  const bars=cnt.map(x=>`<div class="row go" data-go="hot;field=${x.k}${G.ac?';ac='+G.ac:''}${G.caste?';caste='+enc(G.caste):''}" tabindex="0" role="button" data-tip="Show only habitations with: ${esc(x.l)}" style="grid-template-columns:minmax(120px,210px) minmax(0,1fr) auto"><div class="nm"><b>${esc(x.l)}</b></div><div class="bar" style="margin:0;background:var(--wash)"><i style="width:${n?x.v/n*100:0}%;background:var(--issue)"></i></div><div class="num">${x.v} <span style="color:var(--muted)">(${n?Math.round(x.v/n*100):0}%)</span></div></div>`).join('');
+  const A=`<div class="card"><h2>What was recorded</h2><p class="note">Habitations with a real answer for each item (blank, "NA" and "No" answers are not counted). Select an item to list those habitations.</p>${bars}</div>`;
+  const rs=filteredHot();
+  const lines=(r,defs)=>{const o=defs.filter(([key])=>r.hot[key]).map(([key,l])=>`<div class="q clamp"><b>${l}:</b> ${esc(r.hot[key])}</div>`).join('');return `<td class="kn" lang="kn">${o||'<span class="sub">–</span>'}</td>`;};
+  const rows=rs.map(r=>`<tr ${rowAttr(r)}>${rowHead(r)}${lines(r,[['temples','Temples'],['festivals','Festivals']])}${lines(r,[['apolitical','Apolitical']])}${lines(r,[['media','Media'],['social','Social media']])}${lines(r,[['ngos','NGOs'],['assoc','Caste assoc.'],['unions','Unions'],['rwa','RWA']])}</tr>`).join('');
+  const tools=`<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="hq" placeholder="Search habitation or any hotspot text" value="${esc(filt.hq)}" aria-label="Search hotspots"><select id="hfd" aria-label="Item"><option value="">Any item</option>${HOTF.map(([key,l])=>`<option value="${key}" ${filt.hfield===key?'selected':''}>Has: ${esc(l)}</option>`).join('')}</select><span class="sub">${rs.length} of ${n}</span></div></div>`;
+  const people=`<div class="card" style="padding:12px 16px"><h2>Influential persons</h2><p class="note" style="margin:0">People named for each caste in the Master sheet (name / party / position / contact). Mobile numbers are checked and copyable.</p></div>`;
+  return secStrip(2)+k+A+tools+`<div class="tbl"><table style="min-width:960px"><thead><tr><th>Habitation</th><th>Temples and festivals</th><th>Apolitical individuals</th><th>Media and social media</th><th>NGOs, associations, unions</th></tr></thead><tbody>${rows||emptyRow(5)}</tbody></table></div>`+people+`<div id="contacts">${viewPeople()}</div>`;
+}
+
+// --- CPS & Admin Issues ---
+function viewCps(){
+  const recs=ds.records,pop=recs.reduce((a,r)=>a+(r.cps.pop||0),0);
+  const top=Object.entries(D.themes).sort((a,b)=>b[1]-a[1])[0];
+  const k=`<div class="kpis">${kpi('Population covered',fmtN(pop),`${recs.filter(r=>r.cps.pop!=null).length} habitations gave a figure`)}${kpi('Habitations with issues listed',D.withIssues,`of ${recs.length}`)}${kpi('Most reported issue',top?`<span style="font-size:18px">${esc(top[0])}</span>`:'–',top?`${top[1]} habitations`:'')}${kpi('Local body described',recs.filter(r=>r.cps.localBody).length,`habitations of ${recs.length}`)}</div>`;
+  const rows=ds.acs.map(a=>{const rs=recs.filter(r=>r.acNo===a.acNo),p=rs.reduce((x,r)=>x+(r.cps.pop||0),0),tk=[...new Set(rs.map(r=>r.cps.taluk).filter(Boolean))];
+    return `<div class="row" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr) auto"><div class="nm"><b>${esc(a.name)}</b><span>${rs.length} habitation${rs.length===1?'':'s'}</span></div><div class="sub kn" lang="kn">${tk.length?esc(tk.slice(0,4).join(', '))+(tk.length>4?' +'+(tk.length-4)+' more':''):'–'}</div><div class="num">${fmtN(p)} people</div></div>`;}).join('');
+  const byAC=`<div class="card"><h2>Population and taluks by constituency</h2><p class="note">Approximate population of the surveyed habitations and the taluk panchayats they fall under, as reported.</p>${rows}</div>`;
+  return secStrip(3)+k+viewIssues()+byAC;
+}
+
+// ---------- issues ----------
+function viewIssues(){
+  const ths=THEMEORDER.filter(t=>D.themes[t]).sort((a,b)=>D.themes[b]-D.themes[a]);
+  const mx=Math.max(1,...ths.map(t=>D.themes[t]));
+  const bars=ths.map(t=>`<div class="row go" data-go="cps;theme=${enc(t)}${G.ac?';ac='+G.ac:''}" tabindex="0" role="button" data-tip="Read the ${esc(t)} reports" style="grid-template-columns:minmax(120px,190px) minmax(0,1fr) auto"><div class="nm"><b>${esc(t)}</b></div><div class="bar" style="margin:0;background:var(--wash)"><i style="width:${D.themes[t]/mx*100}%;background:var(--issue)"></i></div><div class="num">${D.themes[t]} <span style="color:var(--muted)">(${Math.round(D.themes[t]/Math.max(1,D.withIssues)*100)}%)</span></div></div>`).join('');
+  const A=`<div class="card"><h2>What villages report</h2><p class="note">Habitations mentioning each theme in the administrative-issues and local-body answers (${D.withIssues} habitations answered). Themes are picked up from Kannada and English keywords.</p>${bars||'<div class="sub">No issues recorded yet.</div>'}</div>`;
+  let h=`<div class="heat" style="grid-template-columns:minmax(110px,150px) repeat(${ths.slice(0,8).length},minmax(46px,1fr))"><div></div>${ths.slice(0,8).map(t=>`<div class="h" style="font-size:10.5px;line-height:1.2">${esc(t.replace(' & ',' &​ '))}</div>`).join('')}`;
+  const m2=Math.max(1,...Object.values(D.themesAC).flatMap(o=>Object.values(o)));
+  ds.acs.forEach(a=>{h+=`<div class="r">${esc(a.name)}</div>`+ths.slice(0,8).map(t=>{const v=(D.themesAC[a.acNo]||{})[t]||0;const al=v?.2+.8*v/m2:0;return `<div class="c${filt.itheme===t&&G.ac==String(a.acNo)?' on':''}" data-go="cps;ac=${a.acNo};theme=${enc(t)}" data-tip="${esc(a.name)} · ${esc(t)}: ${v} — select to read them" style="${v?`background:color-mix(in srgb,var(--issue) ${Math.round(al*100)}%,var(--surface));color:${al>.55?'#fff':'var(--ink)'}`:''}">${v||''}</div>`;}).join('');});
+  h+='</div>';
+  const B=`<div class="card"><h2>Themes by constituency</h2><p class="note">Number of habitations in each constituency mentioning the theme.</p><div class="scroll">${h}</div></div>`;
+  const q=filt.iq.trim().toLowerCase();
+  const rs=ds.records.filter(r=>r.cps.issues&&(!filt.itheme||(r.cps.themes||[]).includes(filt.itheme))&&(!q||(r.hab+' '+r.cps.issues+' '+r.cps.localBody).toLowerCase().includes(q)));
+  const list=rs.map(r=>`<div class="row click" data-rec="${r.id}" tabindex="0" style="grid-template-columns:minmax(110px,170px) minmax(0,1fr)"><div class="nm"><b>${esc(r.hab)}</b><span>${esc(r.ac)}</span></div><div><div class="kn" lang="kn" style="font-size:13.5px">${esc(r.cps.issues)}</div>${r.cps.localBody?`<div class="q kn" lang="kn"><b>Local body:</b> ${esc(r.cps.localBody)}</div>`:''}${r.cps.polScenario?`<div class="q kn" lang="kn"><b>Political scenario:</b> ${esc(r.cps.polScenario)}</div>`:''}<div class="chips" style="margin-top:4px">${(r.cps.themes||[]).map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div></div></div>`).join('');
+  const C=`<div class="card"><h2>Issues as reported</h2><p class="note">Original wording as submitted, with the local-body and political-scenario answers. Select a row for the full habitation record.</p><div class="tools" style="margin-bottom:8px"><input type="search" id="iq" placeholder="Search issue text" value="${esc(filt.iq)}" aria-label="Search issues"><select id="ith" aria-label="Theme"><option value="">All themes</option>${ths.map(t=>`<option ${filt.itheme===t?'selected':''}>${esc(t)}</option>`).join('')}</select><span class="sub">${rs.length} habitations</span></div>${list||'<div class="sub">No matches.</div>'}</div>`;
+  return `<div class="grid2e">${A}${B}</div>${C}`;
+}
+
+// ---------- contacts ----------
+function allContacts(){const out=[];ds.records.forEach(r=>r.infl.forEach(i=>out.push({r,i})));return out;}
+function viewPeople(){
+  const q=filt.pq.trim().toLowerCase();
+  const all=allContacts();
+  const rs=all.filter(({r,i})=>(!filt.pac||String(r.acNo)===filt.pac)&&(!filt.pparty||i.lean===filt.pparty)&&(!q||(i.who+' '+i.caste+' '+r.hab+' '+i.phones.join(' ')).toLowerCase().includes(q)));
+  const withPh=all.filter(x=>x.i.phones.length).length, bad=all.reduce((a,x)=>a+x.i.badPhones.length,0);
+  const k=`<div class="kpis">${kpi('Contact entries',all.length,'influencer groups listed')}${kpi('With a valid mobile',withPh,'10 digits, starts 6–9')}${kpi('Unusable numbers',bad,bad?'listed in Data quality':'none')}${kpi('Habitations covered',new Set(all.map(x=>x.r.id)).size,'with at least one contact')}</div>`;
+  const tools=`<div class="card" style="padding:12px 16px"><div class="tools"><input type="search" id="pq" placeholder="Search name, caste, habitation or number" value="${esc(filt.pq)}" aria-label="Search contacts"><select id="pac" aria-label="Constituency"><option value="">All constituencies</option>${ds.acs.map(a=>`<option value="${a.acNo}" ${filt.pac==String(a.acNo)?'selected':''}>${esc(a.name)}</option>`).join('')}</select><select id="ppa" aria-label="Party"><option value="">Any party</option>${[['BJP','BJP'],['INC','INC'],['JDS','JD(S)'],['SPLIT','Mixed']].map(([v,l])=>`<option value="${v}" ${filt.pparty===v?'selected':''}>${l}</option>`).join('')}</select><span class="sub">${rs.length} shown</span></div></div>`;
+  const rows=rs.slice(0,400).map(({r,i})=>`<tr><td><div class="kn" lang="kn">${esc(i.who)||'<span class="sub">(number only)</span>'}</div></td><td>${esc(i.caste)||'–'}</td><td>${i.lean?chipLean(i.lean):'<span class="sub">–</span>'}</td><td class="mono">${i.phones.map(p=>`${p} <button class="copy" data-copy="${p}">copy</button>`).join('<br>')||'–'}${i.badPhones.map(p=>`<div class="sev-warn" data-tip="Not a 10-digit mobile number">${p}</div>`).join('')}</td><td><b>${esc(r.hab)}</b><div class="sub">${esc(r.ac)}</div></td></tr>`).join('');
+  return k+tools+`<div class="tbl"><table><thead><tr><th>Person / role</th><th>Caste</th><th>Party</th><th>Mobile</th><th>Habitation</th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="sub" style="padding:24px">No matches.</td></tr>'}</tbody></table></div>`+(rs.length>400?`<div class="sub">Showing the first 400. Narrow with search.</div>`:'');
+}
+
+// ---------- data quality ----------
+function viewQuality(){
+  const ds=full;
+  const fx=Object.entries(ds.fixes).filter(([k])=>FIXLBL[k]&&!['phone-invalid','percent-sum-off','percent-date-corrupted'].includes(k));
+  const fixed=fx.map(([k,v])=>`<div class="row" style="grid-template-columns:56px minmax(0,1fr)"><div style="font-size:20px;font-weight:600" class="mono">${fmtN(v)}</div><div class="nm" style="white-space:normal"><b style="white-space:normal">${esc(FIXLBL[k][0])}</b><span style="white-space:normal">${esc(FIXLBL[k][1])}</span></div></div>`).join('');
+  const A=`<div class="card"><h2>Fixed automatically on upload</h2><p class="note">Nothing here needs action. All of it is already applied in the dashboard and in the cleaned Excel.</p>${fixed||'<div class="sub">No automatic fixes were needed.</div>'}<details style="margin-top:12px"><summary>Other rules applied</summary><ul class="sub" style="margin:8px 0 0;padding-left:18px"><li>Spaces, line breaks and invisible characters trimmed; Kannada text normalised.</li><li>Party names in Kannada and English (ಬಿಜೆಪಿ, Bjp, ಕಾಂಗ್ರೆಸ್, Inc, ಜೆಡಿಎಸ್…) mapped to BJP / INC / JD(S).</li><li>Caste spellings in both scripts mapped to one name.</li><li>Dates read as mm-dd-yyyy and shown as day-month.</li><li>Mobile numbers pulled out of free-text contact entries.</li><li>The "Copy of Master" and empty sheets are ignored.</li></ul></details></div>`;
+  const ws=ds.issues.filter(i=>i.sev==='warn');
+  const types=[...new Set(ws.map(i=>i.type))];
+  const TL={'percent-date-corrupted':'Percentage turned into a date','phone-invalid':'Unusable phone number','percent-sum-off':'Caste % does not add up','missing-in-master':'Missing from Master','habitation-not-in-target-list':'Not in target list','bad-date':'Date unreadable','population-unreadable':'Population not a number','sheet-missing':'Sheet missing','marked-complete-no-master':'Marked complete, no Master row'};
+  const sel=filt.qtype?ws.filter(i=>i.type===filt.qtype):ws;
+  const rows=sel.map(i=>`<tr><td><span class="chip warn">${esc(TL[i.type]||i.type)}</span></td><td><b>${esc(i.hab)}</b><div class="sub">${esc(i.ac)}</div></td><td>${esc(i.msg)}</td><td class="n">${esc(i.sheet)}${i.row?' · row '+i.row:''}</td></tr>`).join('');
+  const B=`<div class="card"><h2>Needs fixing at the source</h2><p class="note">These cannot be repaired automatically. Correct them in the Master sheet before the next upload.</p><div class="tools" style="margin-bottom:10px"><select id="qt" aria-label="Issue type"><option value="">All types (${ws.length})</option>${types.map(t=>`<option value="${t}" ${filt.qtype===t?'selected':''}>${esc(TL[t]||t)} (${ws.filter(i=>i.type===t).length})</option>`).join('')}</select></div><div class="tbl"><table><thead><tr><th>Problem</th><th>Habitation</th><th>Detail</th><th class="n">Where</th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="sub" style="padding:20px">Nothing to fix.</td></tr>'}</tbody></table></div></div>`;
+  const src=`<div class="sub">Source file: <b>${esc(ds.sourceName||'saved upload')}</b> · ${ds.rawRows} Master rows read, ${ds.records.length} habitations after merging duplicates · cleaned ${new Date(ds.builtAt).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'})}</div>`;
+  return `<div style="display:grid;gap:16px">${B}${A}</div>${src}`;
+}
+
+// ---------- drawer ----------
+function drawer(r){
+  const ds=full;
+  const t=ds.targets.find(x=>x.acNo===r.acNo&&x.village===r.hab);
+  const caste=r.castes.map(c=>{const inf=r.infl.find(x=>x.slot===c.slot);return `<div class="it"><div class="t"><div><b>${esc(c.name||'(unnamed)')}</b> <span class="sub">${c.sub?'sub-caste':'caste'} ${c.sub?c.slot-5:c.slot}</span></div><div style="display:flex;gap:8px;align-items:center"><span class="mono"><b>${c.pct==null?'–':c.pct+'%'}</b></span>${chipLean(c.lean)}</div></div>${c.leanText?`<div class="q kn" lang="kn">“${esc(c.leanText)}”</div>`:''}${inf?`<div class="q kn" lang="kn">${esc(inf.who)} ${inf.phones.map(p=>`<span class="mono">${p}</span>`).join(' ')} ${inf.badPhones.map(p=>`<span class="sev-warn mono">${p}</span>`).join(' ')}</div>`:''}</div>`;}).join('');
+  const P=r.parties;
+  const party=(k,l,pos,lead,cst,rem)=>(pos||lead||cst||rem)?`<div class="it"><div class="t"><b>${l}</b></div><dl class="kv kn" lang="kn" style="margin-top:6px">${pos?`<dt>Position</dt><dd>${esc(pos)}</dd>`:''}${lead?`<dt>Local leaders</dt><dd>${esc(lead)}</dd>`:''}${cst?`<dt>Influential castes</dt><dd>${esc(cst)}</dd>`:''}${rem?`<dt>Remarks</dt><dd>${esc(rem)}</dd>`:''}</dl></div>`:'';
+  const parties=party('b','BJP',P.bjpPos,P.bjpLead,P.bjpCastes,P.bjpRem)+party('i','INC',P.incPos,P.incLead,P.incCastes,P.incRem)+party('j','JD(S)',P.jdsPos,P.jdsLead,P.jdsCastes,P.jdsRem)+party('o','Other: '+esc(P.othParty||''),P.othPos,P.othLead,P.othCastes,P.othRem);
+  const H=r.hot;const hot=[['Temples / Mathas',H.temples],['Festivals',H.festivals],['Apolitical figures',H.apolitical],['Media',H.media],['Social media',H.social],['NGOs',H.ngos],['Caste associations',H.assoc],['Labour unions',H.unions],['Resident associations',H.rwa]].filter(x=>x[1]);
+  const C=r.cps;
+  const notes=ds.issues.filter(i=>i.hab===r.hab&&i.acNo!==0&&i.sev!=='info'||false);
+  const own=ds.issues.filter(i=>i.hab===r.hab&&i.ac===r.ac&&i.sev==='warn');
+  return `<div class="scrim" data-close="1"></div><aside class="drawer" role="dialog" aria-label="${esc(r.hab)}">
+   <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h2>${esc(r.hab)}</h2><div class="sub">${esc(r.ac)} · AC ${r.acNo} · ${esc(r.by)} · submitted ${fdl(r.date)}</div></div><button class="btn" data-close="1">Close</button></div>
+   <div class="sec"><h3>Snapshot</h3><dl class="kv"><dt>Population</dt><dd>${fmtN(C.pop)}</dd><dt>Voters (target list)</dt><dd>${fmtN(r.voters)}</dd><dt>Forms received</dt><dd>${t?pips(t.flags)+' '+t.flags.filter(Boolean).length+' of 4':'–'}</dd><dt>Estimated lean</dt><dd>${r.leanShare?`${stack(leanSegs(r.leanShare),true)}<div class="sub" style="margin-top:4px">BJP ${Math.round(r.leanShare.BJP)}% · INC ${Math.round(r.leanShare.INC)}% · JD(S) ${Math.round(r.leanShare.JDS)}%</div>`:'Unclear'}</dd><dt>Taluk / Zilla / Hobli</dt><dd class="kn" lang="kn">${[C.taluk,C.zilla,C.hobli].map(x=>esc(x||'–')).join(' · ')}</dd></dl></div>
+   ${own.length?`<div class="sec" style="background:var(--warnbg)"><h3 style="color:var(--warn)">Needs fixing at source</h3>${own.map(i=>`<div class="sub" style="color:var(--ink)">• ${esc(i.msg)} (row ${i.row})</div>`).join('')}</div>`:''}
+   <div class="sec"><h3>Castes and what they said</h3><div class="cast">${caste||'<span class="sub">No caste data.</span>'}</div></div>
+   ${parties?`<div class="sec"><h3>Party positions</h3><div class="cast">${parties}</div></div>`:''}
+   <div class="sec"><h3>Local issues</h3><dl class="kv kn" lang="kn"><dt>Administrative issues</dt><dd>${esc(C.issues||'–')}</dd><dt>Local body</dt><dd>${esc(C.localBody||'–')}</dd><dt>Political scenario</dt><dd>${esc(C.polScenario||'–')}</dd></dl>${(C.themes||[]).length?`<div class="chips" style="margin-top:8px">${C.themes.map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div>`:''}</div>
+   ${hot.length?`<div class="sec"><h3>Hotspots and institutions</h3><dl class="kv kn" lang="kn">${hot.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl></div>`:''}
+  </aside>`;
+}
+
+// ---------- main render ----------
+const authCard=inner=>`<div class="auth card">${inner}</div>`;
+function field(id,label,type,extra){return `<div class="field"><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" ${extra||''}></div>`;}
+function render(){
+  const m=$('#main');
+  if(!ds){
+    const S=loadState, admin=isAdmin();
+    if(S==='config')m.innerHTML=authCard(`<h2>Database not connected</h2><p class="note">This site is missing its Supabase settings. Set <b>SUPABASE_URL</b> and <b>SUPABASE_ANON_KEY</b> in Cloudflare Pages (Settings, Variables and secrets) and redeploy. See the README for the exact steps.</p>`);
+    else if(S==='login')m.innerHTML=authCard(`<h2>Sign in</h2><p class="note">Use the email and password issued to you for the LSA Habitation Dashboard.</p><form id="loginform" novalidate>${field('lemail','Email','email','autocomplete="username" required value="'+esc(authEmail)+'"')}${field('lpass','Password','password','autocomplete="current-password" required')}${authMsg?`<p class="${authOk?'sub':'sev-warn'}" role="alert">${esc(authMsg)}</p>`:''}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn primary" type="submit" ${authBusy?'disabled':''}>${authBusy?'Signing in…':'Sign in'}</button><button class="copy" type="button" data-act="forgot">Forgot password?</button></div></form>`);
+    else if(S==='recovery')m.innerHTML=authCard(`<h2>Set a new password</h2><p class="note">Choose a password of at least 8 characters.</p><form id="pwform" novalidate>${field('npass','New password','password','autocomplete="new-password" required')}${field('npass2','Repeat password','password','autocomplete="new-password" required')}${authMsg?`<p class="sev-warn" role="alert">${esc(authMsg)}</p>`:''}<button class="btn primary" type="submit" ${authBusy?'disabled':''}>Save password</button></form>`);
+    else if(S==='pending')m.innerHTML=authCard(`<h2>Waiting for access</h2><p class="note">You are signed in as <b>${esc(profile?profile.email:'')}</b>, but an administrator has not given this account access yet. Ask the dashboard administrator to approve it, then reload this page.</p><div style="display:flex;gap:8px"><button class="btn" data-act="reload">Check again</button><button class="btn" data-act="signout">Sign out</button></div>`);
+    else if(S==='error')m.innerHTML=authCard(`<h2>Could not load the dashboard</h2><p class="sev-warn" role="alert">${esc(loadErr||'Unknown error')}</p><div style="display:flex;gap:8px"><button class="btn primary" data-act="retry">Try again</button><button class="btn" data-act="signout">Sign out</button></div>`);
+    else if(S==='empty')m.innerHTML=admin
+      ?`<div class="empty"><h2>Upload the daily Excel to begin</h2><p>Drop the LSA Habitation Task workbook here. It is cleaned on your device, saved for everyone, and the dashboard fills in.</p><div class="drop" id="drop"><button class="btn primary" data-act="pick">Choose Excel file</button><p class="sub" style="margin-top:10px">or drag it onto this box</p></div></div>`
+      :`<div class="empty"><h2>No data yet</h2><p>An administrator has not uploaded the first Excel workbook. This page will fill in automatically as soon as they do.</p></div>`;
+    else m.innerHTML=`<div class="card"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%;margin-top:12px"></div><div class="skel" style="width:55%;margin-top:12px"></div></div>`;
+    return;
+  }
+  if(tab!=='quality'&&!ds.records.length&&gActive()){m.innerHTML=`<div class="card nofit"><h2>No habitations match these filters</h2><p class="note" style="margin:0">Try a different combination, or clear the filters to see everything.</p><button class="btn primary" data-act="clearg">Clear filters</button></div>`;return;}
+  m.innerHTML=({overview:viewOverview,master:viewMaster,caste:viewCaste,parties:viewParties,hot:viewHot,cps:viewCps,quality:viewQuality})[tab]();
+}
+const ROLELBL={admin:'Administrator',viewer:'Viewer',pending:'No access yet'};
+const fdt=x=>new Date(x).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+function head(){
+  const admin=isAdmin(),ds=full;
+  $('#up').hidden=!admin;
+  $('#dl').hidden=!(admin&&ds);
+  $('#hist').hidden=!admin;
+  $('#who').hidden=!profile;
+  $('#out').hidden=!profile;
+  if(profile)$('#who').innerHTML=`${esc(profile.email||'')} <span class="chip ${profile.role==='admin'?'done':''}">${ROLELBL[profile.role]||esc(profile.role)}</span>`;
+  if(ds){
+    const fn=(appState&&appState.original_filename)||ds.sourceName;
+    $('#fresh').innerHTML=`Data through <b>${fdl(ds.latest)}</b> · uploaded ${fdt((appState&&appState.uploaded_at)||ds.builtAt)}${fn?' · '+esc(fn):''}`;
+  }else{
+    $('#fresh').textContent=loadState==='loading'?'Loading the latest data…':loadState==='empty'?'No data uploaded yet':(session||profile)?'Signed in':'Sign in to view the dashboard';
+  }
+}
+function renderAll(){renderTabs();head();render();}
+function setData(d,st){
+  full=d;ds=scopeOf(full);D=derive(ds);loadState='ready';
+  if(st){appState=st;knownVersion=Number(st.version);}
+  renderTabs();head();render();
+}
+let toastT;function toast(msg){let t=$('#toast');if(!t){t=document.createElement('div');t.id='toast';t.className='toast';t.setAttribute('role','status');document.body.appendChild(t);}t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true;},7000);}
+
+// ---------- modal (upload progress, upload history) ----------
+function modal(html){$('#modal').innerHTML=`<div class="scrim mscrim" ${uploading?'':'data-act="closemodal"'}></div><div class="box" role="dialog" aria-modal="true">${html}</div>`;}
+function closeModal(){if(!uploading)$('#modal').innerHTML='';}
+
+// ---------- sign-in / session ----------
+function resetUser(){
+  if(stopSub){stopSub();stopSub=null;}
+  session=null;profile=null;full=null;ds=null;D=null;G.ac=G.lean=G.caste='';appState=null;knownVersion=-1;
+  $('#layer').innerHTML='';if(!uploading)$('#modal').innerHTML='';
+}
+async function onSession(s){
+  if(recovery)return;
+  if(!s){resetUser();loadState='login';renderAll();return;}
+  if(session&&session.user.id===s.user.id&&(ds||loadState==='loading')){session=s;return;}   // token refresh or tab refocus
+  session=s;loadState='loading';renderAll();
+  try{profile=await LSABackend.getProfile(s);}catch(e){loadErr=e.message;loadState='error';renderAll();return;}
+  if(profile.role==='pending'){loadState='pending';renderAll();return;}
+  await loadLive();
+}
+async function loadLive(){
+  loadState='loading';renderAll();
+  try{
+    const r=await LSABackend.fetchCurrent();
+    if(!r.dataset){appState=r.state;knownVersion=r.state?Number(r.state.version):0;loadState='empty';renderAll();}
+    else setData(r.dataset,r.state);
+  }catch(e){loadErr=e.message;loadState='error';renderAll();return;}
+  if(!stopSub)stopSub=LSABackend.subscribe(st=>{if(!uploading)refreshFromServer(st);},()=>knownVersion);
+}
+// another administrator published new data (or this tab regained focus after a change)
+async function refreshFromServer(st){
+  try{
+    const r=await LSABackend.fetchCurrent(st);
+    if(!r.dataset)return;
+    $('#layer').innerHTML='';
+    setData(r.dataset,r.state);
+    toast('New data was uploaded. The dashboard has been refreshed.');
+  }catch(e){toast('A new upload exists but could not be loaded: '+e.message);}
+}
+
+// ---------- upload (administrators) ----------
+const UP_STEPS=[['read','Reading the file'],['parse','Opening the workbook'],['check','Checking sheets and columns'],['clean','Cleaning and standardising the data'],['verify','Verifying the result'],['store','Keeping a copy of the original file'],['record','Creating the upload record'],['save','Saving the processed data'],['publish','Switching the dashboard to the new data']];
+const tick=()=>new Promise(r=>setTimeout(r,25));
+function userErr(title,items){const e=new Error(title);e.title=title;e.items=items;return e;}
+function renderUpload(){
+  const st=upState;if(!st)return;
+  const idx=UP_STEPS.findIndex(s=>s[0]===st.cur);
+  const pctDone=st.status==='ok'?100:Math.round(Math.max(idx,0)/UP_STEPS.length*100);
+  const steps=UP_STEPS.map(([k,l],i)=>{const c=st.status==='ok'||i<idx?'done':i===idx?(st.status==='error'?'fail':'act'):'todo';return `<li class="ustep ${c}"><span class="ic" aria-hidden="true">${c==='done'?'✓':c==='fail'?'✕':c==='act'?'…':'○'}</span>${esc(l)}</li>`;}).join('');
+  const list=(arr,cls)=>arr.length?`<ul class="ulist ${cls}">${arr.map(x=>`<li>${x.sheet?`<b>${esc(x.sheet)}</b>: `:''}${esc(x.msg)}</li>`).join('')}</ul>`:'';
+  let body='';
+  if(st.status==='error')body=`<div class="sec" style="background:var(--warnbg)"><h3 style="color:var(--warn)">${esc(st.title||'Upload failed')}</h3>${list(st.errors,'')}<p class="sub" style="color:var(--ink);margin:8px 0 0">${ds?'Nothing was changed. The dashboard is still showing the previous data.':'Nothing was saved.'}</p></div>${st.warnings.length?`<div class="sec"><h3>Also noticed</h3>${list(st.warnings,'')}</div>`:''}`;
+  else if(st.status==='ok'){const s=st.summary;body=`<div class="sec"><h3>Done</h3><p style="margin:0 0 6px"><b>${s.records}</b> habitations from <b>${s.rows}</b> Master rows. Data through <b>${fdl(s.latest)}</b>. ${s.fixes} automatic fixes applied; <b>${s.warn}</b> item${s.warn===1?'':'s'} to fix at source (see Data quality).</p><p class="sub" style="margin:0">Everyone with access now sees this data.</p></div>${st.warnings.length?`<div class="sec"><h3>Worth a look</h3>${list(st.warnings,'')}</div>`:''}${st.note?`<div class="sec"><div class="sub">${esc(st.note)}</div></div>`:''}`;}
+  modal(`<div class="mhead"><div><h2>${st.status==='ok'?'Upload complete':st.status==='error'?'Upload not completed':'Uploading…'}</h2><div class="sub">${esc(st.file)}</div></div>${st.status==='run'?'':'<button class="btn primary" data-act="closemodal">'+(st.status==='ok'?'Done':'Close')+'</button>'}</div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pctDone}" style="margin:0 0 12px"><i style="width:${pctDone}%;background:${st.status==='error'?'var(--warn)':'var(--done)'}"></i></div><ol class="usteps">${steps}</ol>${body}`);
+}
+async function handleFile(file){
+  if(!file)return;
+  if(!isAdmin()){toast('Only administrators can upload workbooks.');return;}
+  if(uploading)return;
+  uploading=true;
+  upState={file:file.name,cur:'read',status:'run',errors:[],warnings:[]};
+  renderUpload();
+  $('#up').disabled=true;$('#up').textContent='Uploading…';
+  const go=async k=>{upState.cur=k;renderUpload();await tick();};
+  try{
+    if(!/\.(xlsx|xls|xlsm)$/i.test(file.name))throw userErr('Unsupported file type',[{sheet:file.name,msg:'Choose an Excel workbook (.xlsx, .xls or .xlsm).'}]);
+    if(!window.XLSX)throw userErr('The Excel reader did not load',[{msg:'Refresh the page and try again.'}]);
+    if(file.size>40*1048576)throw userErr('File too large',[{sheet:file.name,msg:'The file is '+Math.round(file.size/1048576)+' MB. The limit is 40 MB.'}]);
+    await go('read');const buf=await file.arrayBuffer();
+    await go('parse');let wb;
+    {const sig=new Uint8Array(buf.slice(0,4)),zip=sig[0]===0x50&&sig[1]===0x4B,ole=sig[0]===0xD0&&sig[1]===0xCF&&sig[2]===0x11&&sig[3]===0xE0;
+     if(!zip&&!ole)throw userErr('This file could not be opened as an Excel workbook',[{sheet:file.name,msg:'The file contents are not an Excel workbook. Open it in Excel and save it again as .xlsx, then upload that file.'}]);}
+    try{wb=XLSX.read(buf,{type:'array',cellDates:true});}
+    catch(e){throw userErr('This file could not be opened as an Excel workbook',[{sheet:file.name,msg:'It may be damaged, password-protected, or not a real Excel file. ('+(e&&e.message?e.message:e)+')'}]);}
+    await go('check');const v=LSA.validateWorkbook(XLSX,wb);upState.warnings=v.warnings;
+    if(v.errors.length)throw userErr('The workbook cannot be published until these are fixed',v.errors);
+    await go('clean');let d;
+    try{d=LSA.cleanWorkbook(XLSX,wb,{fileName:file.name});}
+    catch(e){throw userErr('The workbook could not be processed',[{msg:e&&e.message?e.message:String(e)}]);}
+    await go('verify');const v2=LSA.validateDataset(d);upState.warnings=upState.warnings.concat(v2.warnings);
+    if(v2.errors.length)throw userErr('The processed data is not usable',v2.errors);
+    const res=await LSABackend.publish(d,file,k=>{upState.cur=k;renderUpload();});
+    let st=null;try{st=await LSABackend.fetchState();}catch(e){}
+    $('#layer').innerHTML='';
+    setData(d,st);
+    upState.status='ok';upState.cur='publish';upState.note=res.storageNote;
+    upState.summary={records:d.records.length,rows:d.rawRows,latest:d.latest,fixes:Object.values(d.fixes).reduce((a,b)=>a+b,0),warn:D.warn};
+    uploading=false;renderUpload();
+    toast(`Published ${d.records.length} habitations. ${D.warn} need fixing at source.`);
+  }catch(e){
+    upState.status='error';upState.title=e.title||'Upload failed';
+    upState.errors=e.items||[{msg:e&&e.message?e.message:String(e)}];
+    uploading=false;renderUpload();
+  }finally{
+    uploading=false;
+    $('#up').disabled=false;$('#up').textContent="Upload today's Excel";
+  }
+}
+function download(){
+  const ds=full;
+  if(!ds||!isAdmin())return;
+  try{
+    const wb=LSA.buildExport(XLSX,ds);
+    const out=XLSX.write(wb,{type:'array',bookType:'xlsx'});
+    const blob=new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`LSA_Habitation_Cleaned_${ds.latest||'latest'}.xlsx`;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  }catch(e){toast('Download was not possible: '+(e&&e.message?e.message:e));}
+}
+async function showHistory(){
+  if(!isAdmin())return;
+  modal(`<div class="mhead"><h2>Upload history</h2><button class="btn" data-act="closemodal">Close</button></div><div class="skel" style="width:60%"></div><div class="skel" style="width:80%;margin-top:12px"></div>`);
+  try{
+    const rows=await LSABackend.history(200);rows.forEach((r,i)=>{r.n=rows.length-i;});
+    const stc={published:'done',superseded:'',failed:'warn',processing:'prog'};
+    const body=rows.map(r=>`<tr><td><b>#${r.n}</b><div class="sub mono" data-tip="${esc(r.id)}">${esc(r.id.slice(0,8))} <button class="copy" data-copy="${esc(r.id)}">copy</button></div></td><td>${esc(r.original_filename)}</td><td>${esc(r.uploaded_by_email||'–')}</td><td>${fdt(r.uploaded_at)}</td><td>${r.latest_data_date?fdl(r.latest_data_date):'–'}</td><td class="n">${r.records_processed==null?'–':fmtN(r.records_processed)}</td><td><span class="chip ${stc[r.status]||''}">${esc(r.status)}</span>${r.error_message?`<div class="sub" style="color:var(--warn);max-width:260px;white-space:normal">${esc(r.error_message)}</div>`:''}</td></tr>`).join('');
+    modal(`<div class="mhead"><div><h2>Upload history</h2><div class="sub">${rows.length} upload${rows.length===1?'':'s'}. The most recent successful one is live. A failed upload never replaces live data.</div></div><button class="btn" data-act="closemodal">Close</button></div><div class="tbl"><table style="min-width:720px"><thead><tr><th>Upload</th><th>File</th><th>Uploaded by</th><th>Uploaded</th><th>Latest survey date</th><th class="n">Records</th><th>Status</th></tr></thead><tbody>${body||'<tr><td colspan="7" class="sub" style="padding:24px">No uploads yet.</td></tr>'}</tbody></table></div>`);
+  }catch(e){modal(`<div class="mhead"><h2>Upload history</h2><button class="btn" data-act="closemodal">Close</button></div><p class="sev-warn">${esc(e.message)}</p>`);}
+}
+async function act(a,el){
+  if(a==='pick')return $('#file').click();
+  if(a==='closemodal')return closeModal();
+  if(a==='signout'){try{await LSABackend.signOut();}catch(e){}resetUser();loadState='login';authMsg='';renderAll();return;}
+  if(a==='reload')return location.reload();
+  if(a==='retry'){if(!session)return;loadErr='';if(!profile){session=null;const s=await LSABackend.getSession();return onSession(s);}return loadLive();}
+  if(a==='history')return showHistory();
+  if(a==='forgot'){
+    const em=(($('#lemail')||{}).value||'').trim();authEmail=em;
+    if(!/.+@.+/.test(em)){authMsg='Type your email address above first.';authOk=false;return render();}
+    try{await LSABackend.sendPasswordReset(em);authMsg='If that email has an account, a password reset link is on its way.';authOk=true;}
+    catch(e){authMsg=e.message;authOk=false;}
+    return render();
+  }
+  if(a==='theme')return cycleTheme();
+  if(a==='clearg'){G.ac=G.lean=G.caste='';Object.keys(filt).forEach(k=>{filt[k]='';});return rescope();}
+}
+// theme: follows the device by default; the button cycles auto / light / dark (stored as a display preference only)
+function applyTheme(m){const r=document.documentElement;if(m==='light'||m==='dark')r.setAttribute('data-theme',m);else r.removeAttribute('data-theme');const b=$('#theme');if(b)b.textContent=m==='light'?'☀ Light':m==='dark'?'☾ Dark':'◐ Auto';}
+function cycleTheme(){const cur=(()=>{try{return localStorage.getItem('lsa-theme')||'auto';}catch(e){return 'auto';}})();const nx=cur==='auto'?'light':cur==='light'?'dark':'auto';try{localStorage.setItem('lsa-theme',nx);}catch(e){}applyTheme(nx);}
+
+// ---------- events ----------
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-tab],[data-go],[data-day],[data-glean],[data-ac],[data-rec],[data-close],[data-act],[data-copy]');
+  if(!t)return;
+  if(t.dataset.tab)return setTab(t.dataset.tab);
+  if(t.dataset.go)return go(t.dataset.go);
+  if(t.dataset.day){openDay=openDay===t.dataset.day?null:t.dataset.day;return render();}
+  if(t.dataset.glean!==undefined){G.lean=G.lean===t.dataset.glean?'':t.dataset.glean;return rescope();}
+  if(t.dataset.ac){const n=+t.dataset.ac;openAC=openAC===n?null:n;return render();}
+  if(t.dataset.rec){const r=full.records.find(x=>x.id==t.dataset.rec);if(r){$('#layer').innerHTML=drawer(r);}return;}
+  if(t.dataset.close){$('#layer').innerHTML='';return;}
+  if(t.dataset.act)return act(t.dataset.act,t);
+  if(t.dataset.copy){const v=t.dataset.copy;const done=()=>{t.textContent='copied';setTimeout(()=>t.textContent='copy',1200);};try{navigator.clipboard.writeText(v).then(done,()=>{});}catch(x){}}
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){$('#layer').innerHTML='';closeModal();}
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-ac],[data-rec],[data-go],[data-day]')){e.preventDefault();e.target.click();}
+});
+document.addEventListener('input',e=>{
+  const id=e.target.id;
+  const keep=()=>{const p=e.target.selectionStart;render();const n=$('#'+id);if(n){n.focus();try{n.setSelectionRange(p,p);}catch(x){}}};
+  if(['q','iq','pq','cq','ppq','hq'].includes(id)){filt[id]=e.target.value;keep();}
+});
+document.addEventListener('change',e=>{
+  const id=e.target.id,v=e.target.value;
+  if(id==='file'){handleFile(e.target.files[0]);e.target.value='';return;}
+  if(id==='gac'){G.ac=v;return rescope();}
+  if(id==='gcs'){G.caste=v;return rescope();}
+  const SEL={fac:'ac',flean:'lean',pac:'pac',ppa:'pparty',ith:'itheme',qt:'qtype',cac:'cac',ccs:'ccaste',ppc:'ppac',hac:'hac',hfd:'hfield'};
+  if(SEL[id])filt[SEL[id]]=v;else return;
+  render();
+});
+$('#up').addEventListener('click',()=>$('#file').click());
+$('#dl').addEventListener('click',download);
+document.addEventListener('submit',async e=>{
+  const f=e.target;if(!f||(f.id!=='loginform'&&f.id!=='pwform'))return;
+  e.preventDefault();
+  if(f.id==='loginform'){
+    const em=f.lemail.value.trim(),pw=f.lpass.value;authEmail=em;
+    if(!em||!pw){authMsg='Enter your email and password.';authOk=false;return render();}
+    authBusy=true;authMsg='';render();
+    try{await LSABackend.signIn(em,pw);}   // the auth listener loads the dashboard
+    catch(x){authMsg=x.message;authOk=false;}
+    authBusy=false;if(authMsg)render();
+  }else{
+    const a=f.npass.value,b=f.npass2.value;
+    if(a.length<8){authMsg='Use at least 8 characters.';return render();}
+    if(a!==b){authMsg='The two passwords do not match.';return render();}
+    authBusy=true;authMsg='';render();
+    try{await LSABackend.setPassword(a);recovery=false;authBusy=false;toast('Password updated.');try{history.replaceState(null,'','#overview');}catch(x){}onSession(await LSABackend.getSession());}
+    catch(x){authMsg=x.message;authBusy=false;render();}
+  }
+});
+['dragover','dragenter'].forEach(ev=>document.addEventListener(ev,e=>{if(isAdmin()&&!uploading&&e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){e.preventDefault();const d=$('#drop');if(d)d.classList.add('over');}}));
+document.addEventListener('dragleave',()=>{const d=$('#drop');if(d)d.classList.remove('over');});
+document.addEventListener('drop',e=>{if(isAdmin()&&!uploading&&e.dataTransfer&&e.dataTransfer.files.length){e.preventDefault();handleFile(e.dataTransfer.files[0]);}});
+// tooltip
+const tip=$('#tip');
+document.addEventListener('mouseover',e=>{const t=e.target.closest('[data-tip]');if(t){tip.textContent=t.getAttribute('data-tip');tip.style.display='block';}});
+document.addEventListener('mousemove',e=>{if(tip.style.display==='block'){const x=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8);tip.style.left=x+'px';tip.style.top=(e.clientY+16)+'px';}});
+document.addEventListener('mouseout',e=>{if(e.target.closest('[data-tip]')&&!(e.relatedTarget&&e.relatedTarget.closest&&e.relatedTarget.closest('[data-tip]')))tip.style.display='none';});
+window.addEventListener('hashchange',()=>{const k=normTab((location.hash||'#overview').slice(1));if(k&&k!==tab){tab=k;openDay=null;renderTabs();render();}});
+
+// ---------- boot ----------
+try{applyTheme(localStorage.getItem('lsa-theme')||'auto');}catch(e){applyTheme('auto');}
+(async function boot(){
+  renderTabs();head();
+  if(!LSABackend.isConfigured()){loadState='config';renderAll();return;}
+  try{
+    // The auth listener must be registered before anything else touches the client.
+    LSABackend.onAuthChange((event,s)=>{
+      if(event==='PASSWORD_RECOVERY'){recovery=true;session=s;profile=null;full=null;ds=null;loadState='recovery';authMsg='';setTimeout(renderAll,0);return;}
+      if(event==='SIGNED_OUT'){setTimeout(()=>onSession(null),0);return;}
+      if(event==='SIGNED_IN'){setTimeout(()=>onSession(s),0);}
+    });
+    const s=await LSABackend.getSession();
+    if(recovery){loadState='recovery';renderAll();return;}
+    await onSession(s);
+  }catch(e){loadErr=e.message;loadState='error';renderAll();}
+})();
+})();

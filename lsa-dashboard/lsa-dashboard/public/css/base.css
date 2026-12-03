@@ -1,0 +1,5 @@
+/* Page reset (replaces the wrapper styles of the original single-file export). */
+:root{box-sizing:border-box}
+body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}
+img{max-width:100%}
+[hidden]:not([hidden=until-found i]){display:none!important}
