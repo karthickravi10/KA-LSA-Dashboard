@@ -60,6 +60,12 @@ Neither changes a classification rule or a calculation; both make the merged rec
   there from Politics). Overview gained "Section completion by constituency". Existing view code was reused; new code is in the
   block "the four survey sections".
 
+## Interface redesign (December 2026, requested change)
+* `index.html`, `css/styles.css`: app shell with a left sidebar; Data quality pinned at its bottom; responsive (the sidebar becomes a top strip on small screens).
+* `app.js`: dashboard-wide filters (`G`, `scopeOf`, `rescope`), `go()` for click-through navigation, key insights, hero summary, clickable charts.
+  The per-tab constituency/lean selects were replaced by the global bar. Calculations and cleaning are unchanged; `full` is the whole upload,
+  `ds` is the filtered view that the presentable tabs draw from.
+
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).
 * `phone-invalid` and similar counters count one per Master row, so a habitation submitted twice with the same bad number counts twice in "fixes applied" (the row-level notes are correct).

@@ -13,26 +13,33 @@
 </head>
 <body>
 <div id="tip"></div>
-<div class="wrap">
-  <div class="top">
-    <div class="head">
-      <div>
-        <h1>LSA Habitation Dashboard</h1>
-        <div class="sub" id="fresh">Loading…</div>
+<div class="app signedout" id="app">
+  <aside class="side" id="side" aria-label="Dashboard navigation">
+    <div class="brand"><span class="logo" aria-hidden="true">L</span><div><b>LSA Habitation</b><small>Field survey dashboard</small><small class="bld" title="Build id: changes with every deploy">Build __BUILD__</small></div></div>
+    <nav class="tabs" role="tablist" id="tabs" hidden></nav>
+    <div class="side-foot" id="dq"></div>
+  </aside>
+  <div class="content">
+    <div class="top">
+      <div class="head">
+        <div>
+          <h1 id="ptitle">LSA Habitation Dashboard</h1>
+          <div class="sub" id="fresh">Loading…</div>
+        </div>
+        <div class="actions">
+          <span class="who" id="who" hidden></span>
+          <button class="btn" id="hist" data-act="history" hidden>Upload history</button>
+          <button class="btn" id="dl" hidden>Download cleaned Excel</button>
+          <button class="btn primary" id="up" hidden>Upload today's Excel</button>
+          <button class="btn" id="theme" data-act="theme" title="Colour theme: auto, light or dark">◐ Auto</button>
+          <button class="btn" id="out" data-act="signout" hidden>Sign out</button>
+          <input type="file" id="file" accept=".xlsx,.xls,.xlsm" hidden>
+        </div>
       </div>
-      <div class="actions">
-        <span class="who" id="who" hidden></span>
-        <button class="btn" id="hist" data-act="history" hidden>Upload history</button>
-        <button class="btn" id="dl" hidden>Download cleaned Excel</button>
-        <button class="btn primary" id="up" hidden>Upload today's Excel</button>
-        <button class="btn" id="theme" data-act="theme" title="Colour theme: auto, light or dark">◐ Auto</button>
-        <button class="btn" id="out" data-act="signout" hidden>Sign out</button>
-        <input type="file" id="file" accept=".xlsx,.xls,.xlsm" hidden>
-      </div>
+      <div id="gbar" hidden></div>
     </div>
-    <div class="tabs" role="tablist" id="tabs" hidden></div>
+    <main id="main"><div class="card"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%;margin-top:12px"></div><div class="skel" style="width:55%;margin-top:12px"></div></div></main>
   </div>
-  <main id="main"><div class="card"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%;margin-top:12px"></div><div class="skel" style="width:55%;margin-top:12px"></div></div></main>
 </div>
 <div id="layer"></div>
 <div id="modal"></div>

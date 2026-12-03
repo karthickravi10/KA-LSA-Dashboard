@@ -150,7 +150,7 @@ To see who has what: `select email, role from public.profiles order by role, ema
 |---|---|---|
 | Data pipeline (52 checks) | `npm test` | sheet detection, validation messages, Kannada text, dates, duplicate merge, spelling match, coverage across the four forms, AC totals, percentages, caste names, party lean, phones, themes, JSON round trip, cleaned-Excel export; run under several time zones |
 | Database (55 checks) | `tests/sql/reset-db.sh` then `tests/sql/rls_test.sh` (needs a local Postgres) | roles, Row Level Security for anon / pending / viewer / admin, publish and rollback behaviour, retention, stale-upload cleanup, storage bucket policy |
-| End to end (33 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all the tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
+| End to end (40 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all the tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
 
 `tests/make-fixtures.mjs` builds the synthetic workbooks used by the tests (messy on purpose: Kannada and English, fractions,
 dates in percentage cells, duplicate rows, misspelt habitations, bad phone numbers, missing sheets, wrong workbook).
@@ -187,3 +187,13 @@ Old links (`#habs`, `#politics`, `#issues`, `#people`) still open the matching n
 as before). Master - Final is used for the content. Where the two disagree the dashboard shows both and lists it under Data quality:
 *Marked complete, no Master row* (warning), *marked complete but the section is empty in Master* and *data in Master but not marked
 complete* (notes).
+
+## Layout and interactions (updated December 2026)
+
+* **Left sidebar.** The presentable tabs (Overview, Master – Final and the four survey sections) are at the top. **Data quality** is kept
+  apart, at the bottom left, with the number of items still to fix; it is not part of the presentable views.
+* **Filters that apply to every tab.** The bar under the title filters by constituency, estimated lean and caste. The count shows how many
+  habitations are in view; *Clear filters* resets them (and any search boxes).
+* **Everything clickable.** Key-insight cards on Overview, KPI cards, the forms-received rows, constituency and caste bars, heat-map cells and
+  the per-day chart all open the matching view with the right filter applied. Select a day in the chart to list the habitations that came in.
+* Data quality, the habitation drawer, the upload history and the cleaned Excel always use the whole upload, whatever the filters say.

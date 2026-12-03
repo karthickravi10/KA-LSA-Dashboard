@@ -7,6 +7,10 @@
 
 /vendor/*
   Cache-Control: public, max-age=31536000, immutable
+/js/*
+  Cache-Control: no-cache
+/css/*
+  Cache-Control: no-cache
 /js/config.js
   Cache-Control: no-cache
 /index.html

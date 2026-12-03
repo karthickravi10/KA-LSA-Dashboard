@@ -27,7 +27,7 @@ await post('/__test/user', { email: 'viewer@lsa.test', password: 'Vi3wer-pass!',
 await post('/__test/user', { email: 'pending@lsa.test', password: 'Pend1ng-pass!' });
 
 let pass = 0, fail = 0;
-const ck = async (name, fn) => { try { await fn(); pass++; console.log('  ok   ' + name); } catch (e) { fail++; console.log('  FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 5).join('\n       ')); } };
+const ck = async (name, fn) => { try { await fn(); pass++; console.log('  ok   ' + name); } catch (e) { fail++; console.log('  FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 5).join('\n       ') + '\n       @' + ((e.stack || '').match(/e2e\.test\.mjs:\d+/g) || []).join(' ')); } };
 const eq = (a, b, m) => { if (a !== b) throw new Error((m || 'values differ') + `: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`); };
 const has = (s, re, m) => { if (!re.test(s)) throw new Error((m || 'text mismatch') + `: ${JSON.stringify(s.slice(0, 300))} does not match ${re}`); };
 const not = (s, re, m) => { if (re.test(s)) throw new Error((m || 'unexpected text') + `: ${JSON.stringify(s.slice(0, 300))} matches ${re}`); };
@@ -127,8 +127,8 @@ await ck('Overview: AC-wise completion, KPIs, per-day chart, forms received', as
 await ck('Habitations: 5 rows, Kannada renders, filters work, detail drawer opens', async () => {
   await admin.click('button.tab[data-tab=master]'); await waitFor(admin, () => document.querySelectorAll('tbody tr.click').length === 5);
   has(await T(admin, '#main'), /ಹೊಸಹಳ್ಳಿ/);
-  await admin.select('#fac', '2'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 2);
-  await admin.select('#fac', ''); await admin.type('#q', 'ಹೊಸಹಳ್ಳಿ'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 1);
+  await admin.select('#gac', '2'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 2);
+  await admin.select('#gac', ''); await admin.type('#q', 'ಹೊಸಹಳ್ಳಿ'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 1);
   await admin.click('tbody tr.click'); await waitFor(admin, () => document.querySelector('.drawer'));
   has(await T(admin, '.drawer'), /ಹೊಸಹಳ್ಳಿ/); await admin.click('.drawer [data-close]'); await admin.$eval('#q', (e) => (e.value = '')); await admin.type('#q', 'Hosahalli');
   await admin.click('tbody tr.click'); await waitFor(admin, () => document.querySelector('.drawer'));
@@ -145,9 +145,9 @@ await ck('Caste Demographics: lean by caste, mix by constituency, table and filt
   await admin.click('button.tab[data-tab=caste]'); await waitMain(admin, /Caste mix by constituency/);
   const m = await T(admin, '#main'); has(m, /Caste Demographics & Dynamics/); has(m, /4 of 7 target habitations marked complete/); has(m, /How each caste group leans/); has(m, /Lingayat/); has(m, /Kuruba \/ Halumata/);
   eq(await admin.$$eval('tbody tr.click', (r) => r.length), 5);
-  await admin.select('#cac', '2'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 2);
-  await admin.select('#cac', ''); await admin.select('#ccs', 'Lingayat'); eq(await admin.$$eval('tbody tr.click', (r) => r.length) >= 1, true, 'caste filter');
-  await admin.select('#ccs', '');
+  await admin.select('#gac', '2'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 2);
+  await admin.select('#gac', ''); await admin.select('#gcs', 'Lingayat'); eq(await admin.$$eval('tbody tr.click', (r) => r.length) >= 1, true, 'caste filter');
+  await admin.select('#gcs', '');
 });
 await ck('Hotspots & Influencers: coverage, table, contacts', async () => {
   await admin.click('button.tab[data-tab=hot]'); await waitMain(admin, /What was recorded/);
@@ -169,6 +169,48 @@ await ck('Data quality: fixes applied and items to fix at source', async () => {
   const m = await T(admin, '#main'); has(m, /Fixed automatically on upload/); has(m, /Percentages typed as fractions converted/); has(m, /Percentage turned into a date/); has(m, /Not in target list/); has(m, /Unusable phone number/); has(m, /Missing from Master/); has(m, /good\.xlsx/);
 });
 
+console.log('interactive dashboard');
+const gcount = (page) => page.$eval('.gcount b', (e) => +e.innerText);
+await ck('Data quality sits alone at the bottom-left; presentable tabs are above it', async () => {
+  const r = await admin.evaluate(() => { const q = document.querySelector('#dq button').getBoundingClientRect(), t = [...document.querySelectorAll('#tabs .tab')].pop().getBoundingClientRect(), sd = document.querySelector('#side').getBoundingClientRect(); return { qTop: q.top, tBottom: t.bottom, qLeft: q.left, sideRight: sd.right, qBottom: q.bottom, vh: innerHeight, inTabs: !!document.querySelector('#tabs [data-tab=quality]') }; });
+  eq(r.inTabs, false, 'quality tab is not in the nav list'); eq(r.qTop > r.tBottom, true, 'below the tabs'); eq(r.qLeft < 40 && r.sideRight < 320, true, 'left side'); eq(r.qBottom > r.vh - 60, true, 'at the bottom');
+  has(await T(admin, '#dq'), /data quality/i);
+});
+await ck('lean buttons filter every tab and show the count; Clear resets', async () => {
+  await admin.click('button.tab[data-tab=master]'); await admin.$eval('#q', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /Key insights/);
+  eq(await gcount(admin), 5); await admin.click('[data-glean=BJP]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 2);
+  has(await T(admin, '#tabs'), /Master – Final\s*2/); await admin.click('button.tab[data-tab=master]'); await waitFor(admin, () => document.querySelectorAll('tbody tr.click').length === 2);
+  await admin.click('[data-act=clearg]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 5);
+});
+await ck('a filter with no matches shows a friendly message and a way out', async () => {
+  await admin.select('#gac', '3'); await admin.click('[data-glean=BJP]'); await waitMain(admin, /No habitations match these filters/);
+  await admin.click('#main [data-act=clearg]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 5);
+});
+await ck('insight cards are clickable and apply their filter', async () => {
+  await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /Key insights/);
+  eq(await admin.$$eval('.insc', (e) => e.length) >= 3, true, 'insight cards');
+  const spec = await admin.$eval('.insc[data-go*="lean="]', (e) => e.dataset.go); await admin.click('.insc[data-go*="lean="]');
+  await waitFor(admin, () => document.querySelector('.gcount b') && /Master – Final/.test(document.querySelector('#ptitle').innerText));
+  has(spec, /^master;lean=/); eq(await admin.$eval('[data-glean][aria-pressed=true]', (e) => e.dataset.glean), spec.split('lean=')[1].split(';')[0]);
+  await admin.click('[data-act=clearg]');
+});
+await ck('KPI cards and chart rows click through (party KPI -> filtered Master)', async () => {
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-leaning/);
+  await admin.click('.kpi.go'); await waitFor(admin, () => /Master – Final/.test(document.querySelector('#ptitle').innerText) && document.querySelectorAll('tbody tr.click').length === 2);
+  await admin.click('[data-act=clearg]');
+});
+await ck('selecting a day in the per-day chart lists its habitations', async () => {
+  await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /Habitations submitted per day/);
+  await admin.evaluate(() => [...document.querySelectorAll('.day')].find((g) => /: [1-9]/.test(g.dataset.tip)).dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await waitMain(admin, /first submitted/); eq(await admin.$$eval('#main .chips [data-rec]', (e) => e.length) >= 1, true, 'habitation chips');
+});
+await ck('heat-map cell filters to a constituency and caste', async () => {
+  await admin.click('button.tab[data-tab=caste]'); await waitMain(admin, /Caste mix by constituency/);
+  await admin.click('.heat .c[data-go]'); await waitFor(admin, () => document.querySelector('#gac').value !== '' && document.querySelector('#gcs').value !== '');
+  await admin.click('[data-act=clearg]'); await waitFor(admin, () => document.querySelector('#gac').value === '');
+});
+
 console.log('persistence and download');
 await ck('reload keeps the data and the session (served from the database)', async () => {
   await admin.reload({ waitUntil: 'domcontentloaded' }); await waitFor(admin, () => document.querySelector('#tabs') && !document.querySelector('#tabs').hidden);
@@ -188,7 +230,7 @@ await ck('upload history lists the upload with ID, file, user, date, records, st
 
 console.log('viewer on a second browser');
 await ck('viewer signs in and sees the same data', async () => {
-  await login(viewer, 'viewer@lsa.test', 'Vi3wer-pass!'); await waitFor(viewer, () => document.querySelector('#main .kpis'));
+  await login(viewer, 'viewer@lsa.test', 'Vi3wer-pass!'); await waitFor(viewer, () => document.querySelector('#main .hero'));
   const m = await T(viewer, '#main'); has(m, /3\s*of 7/); has(await T(viewer, '#fresh'), /Data through 1 Dec 2026.*good\.xlsx/s); has(await T(viewer, '#who'), /Viewer/);
 });
 await ck('viewer has no upload / download / history controls', async () => {
