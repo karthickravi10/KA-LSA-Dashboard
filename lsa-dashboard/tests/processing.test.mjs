@@ -106,5 +106,41 @@ t('every record carries section presence', () => { assert.ok(dn.records.every((r
 t('missing master in new format is reported', () => assert.match(LSA.validateWorkbook(XLSX, load('newformat_nomaster.xlsx')).errors[0].sheet, /^Master/));
 t('export has a "Row in Master" column', () => { const wb = LSA.buildExport(XLSX, dn); const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames.find((n) => /coverage/i.test(n))], { header: 1 }); assert.ok(rows[0].includes('Row in Master')); });
 
+console.log('dates typed as text (day-first or month-first)');
+const withTextDates = (strs, header) => {
+  const wb = load('newformat.xlsx'), ws = wb.Sheets['Master - Final'];
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+  const ci = aoa[0].findIndex((h) => /^date/i.test(String(h)));
+  if (header) aoa[0][ci] = header;
+  strs.forEach((v, i) => { aoa[i + 1][ci] = v; });
+  wb.Sheets['Master - Final'] = XLSX.utils.aoa_to_sheet(aoa);
+  return wb;
+};
+const NOW = Date.UTC(2026, 11, 4);
+const clean2 = (wb, now) => LSA.cleanWorkbook(XLSX, wb, { fileName: 'x.xlsx', now: now || NOW });
+const dts = (d) => d.records.map((r) => r.date).sort();
+const inNovDec = (d) => dts(d).every((x) => /^2026-1[12]-/.test(x));
+t('day-first text dates are proven by a day above 12 (06-11-2026 is 6 November)', () => {
+  const d = clean2(withTextDates(['06-11-2026', '07-11-2026', '13-11-2026', '03-12-2026', '03-12-2026', '02-12-2026'], 'Date (mm-dd-yyyy)'));
+  assert.equal(d.dateOrder, 'dmy'); assert.ok(inNovDec(d), dts(d).join()); assert.equal(d.latest, '2026-12-03');
+  assert.ok(dts(d).includes('2026-11-13')); assert.ok(!d.issues.some((i) => i.type === 'date-future'));
+  assert.ok(d.issues.some((i) => i.type === 'date-format' && /day-month-year/.test(i.msg)));
+});
+t('month-first text dates are proven the other way', () => {
+  const d = clean2(withTextDates(['11-06-2026', '11-07-2026', '11-13-2026', '12-03-2026', '12-03-2026', '12-02-2026'], 'Date (dd-mm-yyyy)'));
+  assert.equal(d.dateOrder, 'mdy'); assert.ok(inNovDec(d), dts(d).join()); assert.equal(d.latest, '2026-12-03');
+});
+t('when every date is ambiguous, a compact survey period beats the wrong header', () => {
+  const d = clean2(withTextDates(['05-11-2026', '06-11-2026', '06-11-2026', '03-12-2026', '03-12-2026', '02-12-2026'], 'Date (mm-dd-yyyy)'));
+  assert.equal(d.dateOrder, 'dmy'); assert.ok(inNovDec(d), dts(d).join()); assert.equal(d.latest, '2026-12-03');
+});
+t('dates in the future are flagged', () => {
+  const d = clean2(load('newformat.xlsx'), Date.UTC(2026, 10, 20));
+  assert.ok(d.issues.some((i) => i.type === 'date-future'));
+});
+t('real Excel date cells are untouched by all this', () => {
+  const d = clean2(load('newformat.xlsx')); assert.ok(d.latest.startsWith('2026-')); assert.ok(dts(d).includes('2026-11-30'));
+});
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -120,19 +120,47 @@
     const n = typeof raw === 'number' ? raw : parseFloat(String(raw).replace(/[,\s]/g, ''));
     return isFinite(n) ? n : null;
   }
-  function toISO(v) {
+  // Dates typed as text can be day-first (06-11-2026 = 6 Nov) or month-first (= 11 Jun). Cells that are real Excel dates are never ambiguous.
+  const DATE_RX = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T,].*)?$/;
+  function toISO(v, order) {
     if (v instanceof Date && !isNaN(v)) {
       const d = new Date(v.getTime() + 12 * 3600e3); // guard against tz shift on whole-day values
       return d.toISOString().slice(0, 10);
     }
     if (typeof v === 'number' && v > 30000 && v < 80000) return toISO(new Date(Math.round((v - 25569) * 86400000)));
     if (typeof v === 'string') {
-      const m = v.trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
-      if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`; // header says mm-dd-yyyy
+      const m = v.trim().match(DATE_RX);
+      if (m) {
+        const x = +m[1], y = +m[2];
+        const dayFirst = x > 12 ? true : y > 12 ? false : order === 'dmy';   // a part above 12 settles it for that value
+        const d = dayFirst ? x : y, mo = dayFirst ? y : x;
+        if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+        return `${m[3]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
       const d = new Date(v);
       if (!isNaN(d)) return toISO(d);
     }
     return '';
+  }
+  // Decide day-first or month-first for a whole column of text dates, from the values themselves (any 13-31 part settles it),
+  // then plausibility (no dates in the future, a compact survey period), then the header hint ("dd-mm-yyyy" / "mm-dd-yyyy").
+  function detectDateOrder(vals, header, now) {
+    const t = [];
+    vals.forEach((v) => { if (typeof v === 'string') { const m = v.trim().match(DATE_RX); if (m) t.push([+m[1], +m[2], +m[3]]); } });
+    const h = String(header || '');
+    const hint = /\bdd\W*mm\b/i.test(h) ? 'dmy' : /\bmm\W*dd\b/i.test(h) ? 'mdy' : null;
+    if (!t.length) return { order: hint || 'mdy', basis: 'none', count: 0 };
+    const dmyProof = t.filter((x) => x[0] > 12).length, mdyProof = t.filter((x) => x[1] > 12).length;
+    if (dmyProof && !mdyProof) return { order: 'dmy', basis: 'values', count: t.length };
+    if (mdyProof && !dmyProof) return { order: 'mdy', basis: 'values', count: t.length };
+    if (dmyProof && mdyProof) return { order: dmyProof >= mdyProof ? 'dmy' : 'mdy', basis: 'mixed', count: t.length };
+    const lim = (now || Date.now()) + 36 * 3600e3;
+    const score = (o) => { let fut = 0, lo = Infinity, hi = -Infinity; t.forEach((x) => { const d = o === 'dmy' ? x[0] : x[1], mo = o === 'dmy' ? x[1] : x[0], ts = Date.UTC(x[2], mo - 1, d); if (ts > lim) fut++; lo = Math.min(lo, ts); hi = Math.max(hi, ts); }); return { fut, span: (hi - lo) / 864e5 }; };
+    const a = score('dmy'), b = score('mdy');
+    if (a.fut !== b.fut) return { order: a.fut < b.fut ? 'dmy' : 'mdy', basis: 'plausibility', count: t.length };
+    const lo = Math.min(a.span, b.span), hi = Math.max(a.span, b.span);
+    if (hi - lo > 45 && hi > lo * 3) return { order: a.span < b.span ? 'dmy' : 'mdy', basis: 'plausibility', count: t.length };
+    return { order: hint || 'mdy', basis: hint ? 'header' : 'default', count: t.length };
   }
 
   // ---------- phones ----------
@@ -320,14 +348,21 @@
     for (let g = 0; g < 8; g++) groups.push({ name: c1 + g * 4, pct: c1 + g * 4 + 1, lean: c1 + g * 4 + 2, inf: c1 + g * 4 + 3, sub: g >= 5 });
     const rawHeaders = M.headers;
 
+    const dateInfo = detectDateOrder(M.rows.map(({ r }) => r[C.date]), M.headers[C.date], opts.now);
+    if (dateInfo.count) {
+      const how = { values: 'from values such as 13-11-2026 or 11-13-2026 that can only be read one way', mixed: 'most dates can only be read this way (a few are typed the other way round: check them)', plausibility: 'because the other way gives dates in the future or a very long survey period', header: 'from the column heading', default: 'by default' }[dateInfo.basis];
+      issue('info', 'date-format', names.master, '', '', '', dateInfo.count + (dateInfo.count === 1 ? ' date is' : ' dates are') + ' typed as text and read as ' + (dateInfo.order === 'dmy' ? 'day-month-year (06-11-2026 is 6 November)' : 'month-day-year (06-11-2026 is 11 June)') + ', ' + how + '.');
+    }
+    const nowMs = opts.now || Date.now();
     const recs = [];
     M.rows.forEach(({ r }, ri) => {
       const line = M.hi + ri + 2;
       const ac = num(r[C.acNo]);
       const habRaw = clean(r[C.hab]);
       if (ac == null || !habRaw) return;
-      const date = toISO(r[C.date]);
+      const date = toISO(r[C.date], dateInfo.order);
       if (!date) issue('warn', 'bad-date', names.master, line, acName[ac] || ac, habRaw, 'Date could not be read');
+      else if (Date.parse(date + 'T00:00:00Z') > nowMs + 36 * 3600e3) issue('warn', 'date-future', names.master, line, acName[ac] || ac, habRaw, 'Date ' + date + ' is in the future: check day and month are the right way round');
       const tg = matchTarget(ac, habRaw, names.master, line);
       const rec = {
         line, date, acNo: ac, ac: acName[ac] || clean(r[C.ac]) || String(ac), by: clean(r[C.by]),
@@ -484,7 +519,7 @@
       return { acNo: n, name: acName[n], staff: staff.join(', '), target: ts.length, completed: ts.filter((t) => t.status === 'Completed').length, started: ts.filter((t) => t.status !== 'Not started').length, submitted: recsAC.length };
     });
     const dataset = {
-      v: 1, builtAt: new Date().toISOString(), sourceName: opts.fileName || '', latest, firstDay,
+      v: 1, builtAt: new Date().toISOString(), sourceName: opts.fileName || '', latest, firstDay, dateOrder: dateInfo.order, dateOrderBasis: dateInfo.basis,
       sheets: names, catCounts, rawRows: recs.length,
       coverageSource: catDefs.map(([k], ci) => (names[k] ? 'sheet' : flagCol[ci] >= 0 ? 'top-sheet-flag' : 'none')),
       records,

@@ -66,6 +66,12 @@ Neither changes a classification rule or a calculation; both make the merged rec
   The per-tab constituency/lean selects were replaced by the global bar. Calculations and cleaning are unchanged; `full` is the whole upload,
   `ds` is the filtered view that the presentable tabs draw from.
 
+## Date reading fix (December 2026, reported bug)
+The original code read every date typed as text as month-first (06-11-2026 = 11 June). Workbooks whose staff type day-first dates (06-11-2026 = 6 November)
+therefore showed the wrong months. `processing.js` now decides the order for the column: values with a day above 12 settle it, then plausibility
+(no dates in the future, a compact survey period), then the column heading. Each value that can only be read one way is read that way.
+Real Excel date cells are unaffected. Data quality shows a note saying how text dates were read, and a warning for any date in the future.
+
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).
 * `phone-invalid` and similar counters count one per Master row, so a habitation submitted twice with the same bad number counts twice in "fixes applied" (the row-level notes are correct).
