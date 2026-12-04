@@ -33,7 +33,7 @@
   // ---------- parties ----------
   const RX = {
     BJP: /ಬಿಜೆಪಿ|ಭಾಜಪ|bjp|b\.j\.p/i,
-    INC: /ಕಾಂಗ್ರೆಸ್|ಕಾಂಗ್ರೇಸ್|ಕಾಂಗ್ರೆಸ|ಕಾಂಗ್ರೆ|congress|\binc\b|\bcong\b/i,
+    INC: /ಕಾಂಗ್ರೆಸ್|ಕಾಂಗ್ರೇಸ್|ಕಾಂಗ್ರೆಸ|ಕಾಂಗ್ರೆ|ಕಂಗ್ರೆ|ಕಂಗ್ರೇ|congress|\binc\b|\bcong\b/i,
     JDS: /ಜೆಡಿಎಸ್|ಜೆಡಿ\(ಎಸ್\)|ಜನತಾ ?ದಳ|\bjd\(?s\)?\b|\bjds\b|\bjd s\b/i,
   };
   const CUE = /ಹೆಚ್ಚು|ಹೆಚ್ಚಿನ|ಹೆಚ್ಚಿಗೆ|ಹೆಚ್ಚಿದೆ|ಮೇಲುಗೈ|ಬಹುತೇಕ|ಮುಖ್ಯವಾಗಿ|majority|more|mostly|mainly/gi;
@@ -69,6 +69,180 @@
     }
     if (hits.size === 1) return { lean: [...hits][0], parties, lead: true };
     return { lean: 'SPLIT', parties };
+  }
+
+
+  // ---------- political inclination: classification of one free-text answer ----------
+  // This is a REPORTED inclination: what field staff wrote about a caste in one habitation. It is not a vote count and it says
+  // nothing about how many people support a party. Categories: BJP / INC / JDS (that party is named as the leaning),
+  // MULTI (several parties named, none clearly ahead), UNCLEAR (text present, no party can be read from it), MISSING (blank).
+  const OTHERP = /ಪಕ್ಷೇತರ|independent|\baap\b|ಆಮ್ ?ಆದ್ಮಿ|\bbsp\b|ಬಿಎಸ್ಪಿ|\bkrs\b|\bsdpi\b|\bkprp\b|\bkrpp\b|\bncp\b|\bjdu\b|ಎಸ್‌?ಡಿ‌?ಪಿ‌?ಐ|ಕೆ\.?ಆರ್\.?ಪಿ\.?ಪಿ|ಕೆ\.?ಆರ್\.?ಎಸ್/i;
+  const KN = '\\u0C80-\\u0CFF';
+  const NEGR = new RegExp('(?:ಿಲ್ಲ|ಇಲ್ಲ)(?![' + KN + '])|ಅಲ್ಲ(?![' + KN + '])|ವಿರೋಧ|ವಿರುದ್ಧ|ತಟಸ್ಥ|\\bnot\\b|\\bno\\b|\\bagainst\\b|\\bneutral\\b', 'i');
+  const HEDGE = new RegExp('ಕೆಲವು|ಕೆಲ(?![' + KN + '])|ಸ್ವಲ್ಪ|ಅಲ್ಪ|\\bsome\\b|\\bfew\\b|\\bslightly\\b|\\bpartly\\b', 'i');
+  const PCT_RX = /(\d{1,3}(?:[.,]\d+)?)\s*(?:%|ಪ್ರತಿಶತ|percent)/gi;
+  function partyHits(s) {
+    const hits = [];
+    for (const k of ['BJP', 'INC', 'JDS']) { const rx = new RegExp(RX[k].source, 'gi'); let m; while ((m = rx.exec(s))) hits.push({ k, i: m.index, j: m.index + m[0].length }); }
+    return hits.sort((a, b) => a.i - b.i);
+  }
+  // percentages that the staff actually wrote next to a party ("60% BJP", "BJP 40%"). Never invented: no stated number, no share.
+  function statedShares(s) {
+    const hits = partyHits(s);
+    if (!hits.length) return null;
+    const nums = []; let m;
+    PCT_RX.lastIndex = 0;
+    while ((m = PCT_RX.exec(s))) { const v = parseFloat(m[1].replace(',', '.')); if (v <= 100) nums.push({ v, i: m.index, j: m.index + m[0].length }); }
+    if (!nums.length) return null;
+    const shares = {}, only = [...new Set(hits.map((h) => h.k))];
+    nums.forEach((n) => {
+      let best = null, bd = 1e9;
+      hits.forEach((h) => { const after = h.i >= n.j, d = after ? h.i - n.j : n.i >= h.j ? n.i - h.j : 0, dd = d + (after ? 0 : 3); if (d <= 24 && dd < bd) { bd = dd; best = h.k; } });
+      if (!best && only.length === 1 && nums.length === 1) best = only[0];
+      if (best && shares[best] == null) shares[best] = n.v;
+    });
+    return Object.keys(shares).length ? shares : null;
+  }
+  const PARTY_LBL = { BJP: 'BJP', INC: 'INC', JDS: 'JD(S)' };
+  function classifyInclination(raw) {
+    const s = clean(raw);
+    if (!s || isPlaceholder(s)) return { cls: 'MISSING', how: 'blank', parties: [], shares: null, kw: '', why: '' };
+    const base = classifyLean(s), parties = base.parties;
+    const kw = base.lean === 'SPLIT' ? 'MULTI' : base.lean;           // what keyword matching alone says
+    const res = { cls: '', how: '', parties, shares: null, kw, why: '' };
+    if (!parties.length) {
+      if (/50\s*[-–:]\s*50/.test(s) || /ಎರಡು ಪಕ್ಷ|two part(?:y|ies)|both part(?:y|ies)/i.test(s)) { res.cls = 'MULTI'; res.how = 'unnamed-split'; return res; }
+      res.cls = 'UNCLEAR'; res.how = OTHERP.test(s) ? 'other-party' : 'no-party';
+      if (res.how === 'other-party') res.why = 'The answer names a party or candidate outside BJP, INC and JD(S) (for example an independent), so it is classed Unclear.';
+      return res;
+    }
+    const shares = statedShares(s);
+    if (shares) {
+      res.shares = shares;
+      const ks = Object.keys(shares).sort((a, b) => shares[b] - shares[a]), top = ks[0], complete = parties.every((p) => shares[p] != null);
+      if (complete && parties.length >= 2) { res.cls = shares[top] > (shares[ks[1]] || 0) ? top : 'MULTI'; res.how = 'numeric'; }
+      else if (shares[top] > 50) { res.cls = top; res.how = 'numeric'; }
+      else if (parties.length === 1) { res.cls = 'UNCLEAR'; res.how = 'minority-share'; res.why = PARTY_LBL[top] + ' is given only ' + shares[top] + '% and nothing says where the rest goes, so it cannot be called ' + PARTY_LBL[top] + '-dominant. Keyword matching alone would have said ' + PARTY_LBL[top] + '.'; }
+      else if (base.lead) { res.cls = base.lean; res.how = 'lead'; }
+      else { res.cls = 'MULTI'; res.how = 'partial-share'; }
+      if (res.cls !== 'UNCLEAR' && kw && kw !== 'MULTI' && kw !== res.cls) res.why = 'The stated percentages point to ' + (PARTY_LBL[res.cls] || 'Multiple parties') + ' but keyword matching alone would have said ' + (PARTY_LBL[kw] || kw) + '.';
+      return res;
+    }
+    if (base.lean === 'SPLIT') { res.cls = 'MULTI'; res.how = EQUAL.test(s) ? 'equal' : 'multi'; return res; }
+    res.cls = base.lean; res.how = base.lead ? 'lead' : 'single';
+    if (NEGR.test(s)) res.why = 'The answer names ' + PARTY_LBL[res.cls] + ' but also contains a negation or neutral wording ("not", "no", "neutral"), so it may not mean support.';
+    else if (HEDGE.test(s)) res.why = 'The answer names ' + PARTY_LBL[res.cls] + ' with a qualifier such as "some" or "a little", so it may not be the main inclination.';
+    else if (OTHERP.test(s)) res.why = 'The answer names ' + PARTY_LBL[res.cls] + ' and also another party or an independent candidate.';
+    return res;
+  }
+  const leanOf = (cls) => (cls === 'MULTI' ? 'SPLIT' : cls === 'BJP' || cls === 'INC' || cls === 'JDS' ? cls : '');
+  const CLS_LABEL = { BJP: 'BJP-dominant', INC: 'INC-dominant', JDS: 'JD(S)-dominant', MULTI: 'Multiple parties / split', UNCLEAR: 'Unclear', CONFLICT: 'Conflicting', MISSING: 'Missing', NONE: 'No inclination recorded' };
+  const VALID = ['BJP', 'INC', 'JDS', 'MULTI'];
+
+  // One observation = one caste in one habitation (a habitation is merged to a single record first, so a duplicate submission is never counted twice;
+  // two slots in the same habitation that map to the same caste are also merged here).
+  function entriesOf(r) {
+    const by = new Map();
+    (r.castes || []).forEach((c) => { if (c.sub || !c.name) return; if (!by.has(c.name)) by.set(c.name, []); by.get(c.name).push(c); });
+    const out = [];
+    by.forEach((items, caste) => {
+      const cl = items.map((i) => i.cls || 'MISSING'), valid = [...new Set(cl.filter((x) => VALID.includes(x)))];
+      const cls = valid.length > 1 ? 'CONFLICT' : valid.length === 1 ? valid[0] : cl.includes('UNCLEAR') ? 'UNCLEAR' : 'MISSING';
+      const used = items.find((i) => i.cls === cls) || items[0];
+      out.push({ rec: r, recId: r.id, acNo: r.acNo, ac: r.ac, hab: r.hab, caste, cls, how: cls === 'CONFLICT' ? 'conflict' : used.how || '', items,
+        text: items.map((i) => i.leanText).filter(Boolean).join(' | '), shares: used.shares || null, ovr: items.some((i) => i.ovr), cls0: used.cls0 || '', note: used.note || '',
+        why: cls === 'CONFLICT' ? 'Two answers for this caste in the same habitation disagree (' + items.map((i) => CLS_LABEL[i.cls] || i.cls).join(' / ') + ').' : (used.why || ''), kw: used.kw || '' });
+    });
+    return out;
+  }
+  // habitation-level reported inclination: the answer given by most of the habitation's caste entries; castes count equally (not by population)
+  function habCat(entries) {
+    const v = entries.filter((e) => VALID.includes(e.cls));
+    if (!v.length) return entries.some((e) => e.cls === 'UNCLEAR' || e.cls === 'CONFLICT') ? 'UNCLEAR' : 'NONE';
+    const n = { BJP: 0, INC: 0, JDS: 0, MULTI: 0 }; v.forEach((e) => n[e.cls]++);
+    const rk = Object.keys(n).sort((a, b) => n[b] - n[a]);
+    return rk[0] !== 'MULTI' && n[rk[0]] > n[rk[1]] ? rk[0] : 'MULTI';
+  }
+  // (re)classify every caste answer of a dataset and give each habitation its reported inclination. Safe to run on older saved datasets.
+  function enrichPolitics(ds) {
+    (ds.records || []).forEach((r) => {
+      (r.castes || []).forEach((c) => {
+        if (!c.ovr) { const k = classifyInclination(c.leanText); c.cls = k.cls; c.how = k.how; c.shares = k.shares; c.kw = k.kw; c.why = k.why; }
+        c.lean = leanOf(c.cls);
+      });
+      r.polCat = habCat(entriesOf(r));
+      delete r.leanShare; delete r.leanTop; delete r.leanCoverage;
+    });
+    return ds;
+  }
+
+  const POL = { MIN_HABS: 5, HIGH_SHARE: 0.8, CONFLICT_SHARE: 0.25 };
+  const FLAGS = [
+    ['single', 'Single-party concentration', 'caste', 'Every available answer for this caste names the same party. That is the reported inclination in these records, not unanimous support by the caste. Check whether more habitations should be surveyed.'],
+    ['high', 'High political concentration', 'caste', 'Most answers for this caste name the same party. Treat it as the dominant reported inclination only; look at the few different answers before drawing a wider conclusion.'],
+    ['coverage', 'Insufficient caste coverage', 'caste', 'This caste appears in too few surveyed habitations for a wider assessment. Show it as a small sample and do not generalise.'],
+    ['conflict', 'Conflicting responses', 'both', 'Habitations report different parties for this caste (or two answers inside one habitation disagree). Compare the original wording; the difference may be real local variation or a recording slip.'],
+    ['unclear', 'Unclear inclination', 'record', 'No party could be read from this answer. Read the original text and, if it does state an inclination, record it clearly in the Master sheet.'],
+    ['split', 'Split inclination', 'record', 'Several parties are named with no clear leader. Check whether the original says one party is ahead; if so, add it to the Master sheet.'],
+    ['review', 'Automated classification requiring review', 'record', 'This class came from interpreting wording (a "more/most" cue, an "equal" word or stated percentages), not from a plain single party name. Check it against the original Kannada or English text.'],
+    ['missing', 'Missing inclination', 'record', 'A caste is recorded but its inclination field is blank. Ask the field team to fill it or confirm there is no information.'],
+    ['mismatch', 'Possible classification mismatch', 'record', 'The wording and the automated class may not agree. Read the original text; if the class is wrong, record the correction in the Political Review sheet.'],
+  ];
+  const FLAGBY = Object.fromEntries(FLAGS.map((f) => [f[0], { code: f[0], label: f[1], scope: f[2], action: f[3] }]));
+
+  function politicalAnalysis(records, opts) {
+    const P = Object.assign({}, POL, (opts && opts.params) || {});
+    const entries = [];
+    records.forEach((r) => entriesOf(r).forEach((e) => entries.push(e)));
+    // ---- per caste
+    const cm = new Map();
+    entries.forEach((e) => {
+      let o = cm.get(e.caste);
+      if (!o) { o = { name: e.caste, habs: 0, BJP: 0, INC: 0, JDS: 0, MULTI: 0, UNCLEAR: 0, CONFLICT: 0, MISSING: 0, entries: [], numeric: 0 }; cm.set(e.caste, o); }
+      o.habs++; o[e.cls]++; o.entries.push(e); if (e.shares) o.numeric++;
+    });
+    const castes = [...cm.values()].map((o) => {
+      o.valid = o.BJP + o.INC + o.JDS + o.MULTI; o.responded = o.valid + o.UNCLEAR + o.CONFLICT;
+      const pv = ['BJP', 'INC', 'JDS'].sort((a, b) => o[b] - o[a]); o.topParty = pv[0]; o.topN = o[pv[0]]; o.secondN = o[pv[1]];
+      o.topShare = o.valid ? o.topN / o.valid : 0;
+      o.allOne = o.valid >= 1 && o.topN === o.valid;     // every valid entry names the same single party
+      o.small = o.habs < P.MIN_HABS;
+      return o;
+    });
+    // ---- habitation-level distribution (overall and per constituency)
+    const blank = () => ({ BJP: 0, INC: 0, JDS: 0, MULTI: 0, UNCLEAR: 0, NONE: 0, recs: 0, used: 0 });
+    const hab = blank(), byAC = new Map();
+    records.forEach((r) => { const c = r.polCat || 'NONE'; hab[c]++; hab.recs++; let a = byAC.get(r.acNo); if (!a) { a = blank(); a.acNo = r.acNo; a.name = r.ac; byAC.set(r.acNo, a); } a[c]++; a.recs++; });
+    const fin = (o) => { o.used = o.recs - o.NONE; return o; }; fin(hab); byAC.forEach(fin);
+    // ---- flags
+    const rows = [], groups = [];
+    const rowOf = (code, e, extra) => Object.assign({ code, label: FLAGBY[code].label, caste: e.caste, acNo: e.acNo, ac: e.ac, hab: e.hab, recId: e.recId, text: e.text, cls: e.cls, clsLabel: CLS_LABEL[e.cls] || e.cls, how: e.how, ovr: e.ovr, action: FLAGBY[code].action }, extra || {});
+    castes.forEach((o) => {
+      const dist = ['BJP', 'INC', 'JDS', 'MULTI', 'UNCLEAR'].filter((k) => o[k]).map((k) => (PARTY_LBL[k] || (k === 'MULTI' ? 'Multiple' : 'Unclear')) + ' ' + o[k]).join(' · ');
+      const grp = (code, ents, note) => groups.push({ code, label: FLAGBY[code].label, caste: o.name, n: ents.length, entries: ents.map((e) => rowOf(code, e)), dist, note, action: FLAGBY[code].action, valid: o.valid, habs: o.habs });
+      if (o.allOne && o.valid >= 2) grp('single', o.entries.filter((e) => VALID.includes(e.cls)), 'All ' + o.valid + ' available answers name ' + PARTY_LBL[o.topParty] + '.');
+      else if (o.valid >= P.MIN_HABS && o.topShare >= P.HIGH_SHARE && !o.allOne) grp('high', o.entries.filter((e) => VALID.includes(e.cls)), o.topN + ' of ' + o.valid + ' available answers (' + Math.round(o.topShare * 100) + '%) name ' + PARTY_LBL[o.topParty] + '.');
+      if (o.small) grp('coverage', o.entries, 'Only ' + o.habs + ' surveyed habitation' + (o.habs === 1 ? '' : 's') + ' (minimum ' + P.MIN_HABS + ').');
+      if (o.secondN >= 2 && o.valid && o.secondN / o.valid >= P.CONFLICT_SHARE) grp('conflict', o.entries.filter((e) => VALID.includes(e.cls)), 'Habitations report different parties: ' + dist + '.');
+    });
+    entries.forEach((e) => {
+      const add = (code) => rows.push(rowOf(code, e));
+      if (e.cls === 'UNCLEAR') add('unclear');
+      if (e.cls === 'MULTI') add('split');
+      if (e.cls === 'MISSING') add('missing');
+      if (e.cls === 'CONFLICT') rows.push(rowOf('conflict', e, { note: e.why }));
+      if (!e.ovr && ['lead', 'equal', 'unnamed-split', 'numeric', 'partial-share'].includes(e.how)) rows.push(rowOf('review', e, { note: { lead: 'Decided by a "more/most" wording cue.', equal: 'Decided by an "equal / half" wording cue.', 'unnamed-split': 'Read as split from "50-50" or "two parties" without party names.', numeric: 'Decided from the percentages written in the answer' + (e.shares ? ' (' + Object.keys(e.shares).map((k) => PARTY_LBL[k] + ' ' + e.shares[k] + '%').join(', ') + ').' : '.'), 'partial-share': 'Several parties named but only some have a percentage.' }[e.how] }));
+      if (!e.ovr && e.why && e.cls !== 'CONFLICT') rows.push(rowOf('mismatch', e, { note: e.why }));
+    });
+    const counts = {};
+    FLAGS.forEach(([code]) => {
+      const g = groups.filter((x) => x.code === code), r = rows.filter((x) => x.code === code);
+      const ids = new Set(); g.forEach((x) => x.entries.forEach((e) => ids.add(e.recId + '|' + e.caste))); r.forEach((e) => ids.add(e.recId + '|' + e.caste));
+      counts[code] = { groups: g.length, rows: r.length, records: ids.size };
+    });
+    const cnt = (k) => entries.filter((e) => e.cls === k).length;
+    return { params: P, entries, castes, hab, byAC: [...byAC.values()], groups, rows, counts,
+      totals: { entries: entries.length, valid: entries.filter((e) => VALID.includes(e.cls)).length, unclear: cnt('UNCLEAR'), conflict: cnt('CONFLICT'), missing: cnt('MISSING'), reviewed: entries.filter((e) => e.ovr).length, numeric: entries.filter((e) => e.shares).length } };
   }
 
   // ---------- castes ----------
@@ -120,47 +294,41 @@
     const n = typeof raw === 'number' ? raw : parseFloat(String(raw).replace(/[,\s]/g, ''));
     return isFinite(n) ? n : null;
   }
-  // Dates typed as text can be day-first (06-11-2026 = 6 Nov) or month-first (= 11 Jun). Cells that are real Excel dates are never ambiguous.
+  // Dates are read the way the workbook heading says: mm-dd-yyyy (06-11-2026 is 11 June). Real Excel date cells are never ambiguous.
+  // A text date that can only be day-first (13-11-2026) is still read correctly, but is reported so it can be fixed at source.
   const DATE_RX = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T,].*)?$/;
-  function toISO(v, order) {
+  const mdy = (iso) => (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.slice(5, 7) + '-' + iso.slice(8, 10) + '-' + iso.slice(0, 4) : iso || '');
+  function parseDate(v, order) {
     if (v instanceof Date && !isNaN(v)) {
       const d = new Date(v.getTime() + 12 * 3600e3); // guard against tz shift on whole-day values
-      return d.toISOString().slice(0, 10);
+      return { iso: d.toISOString().slice(0, 10) };
     }
-    if (typeof v === 'number' && v > 30000 && v < 80000) return toISO(new Date(Math.round((v - 25569) * 86400000)));
+    if (typeof v === 'number' && v > 30000 && v < 80000) return parseDate(new Date(Math.round((v - 25569) * 86400000)));
     if (typeof v === 'string') {
       const m = v.trim().match(DATE_RX);
       if (m) {
         const x = +m[1], y = +m[2];
-        const dayFirst = x > 12 ? true : y > 12 ? false : order === 'dmy';   // a part above 12 settles it for that value
-        const d = dayFirst ? x : y, mo = dayFirst ? y : x;
-        if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
-        return `${m[3]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const dayFirst = x > 12 && y <= 12 ? true : y > 12 && x <= 12 ? false : order === 'dmy';   // a part above 12 settles that value
+        const mo = dayFirst ? y : x, d = dayFirst ? x : y;
+        if (mo < 1 || mo > 12 || d < 1 || d > 31) return { iso: '' };
+        return { iso: `${m[3]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, dayFirst, proof: x > 12 || y > 12, text: String(v).trim() };
       }
       const d = new Date(v);
-      if (!isNaN(d)) return toISO(d);
+      if (!isNaN(d)) return parseDate(d);
     }
-    return '';
+    return { iso: '' };
   }
-  // Decide day-first or month-first for a whole column of text dates, from the values themselves (any 13-31 part settles it),
-  // then plausibility (no dates in the future, a compact survey period), then the header hint ("dd-mm-yyyy" / "mm-dd-yyyy").
-  function detectDateOrder(vals, header, now) {
-    const t = [];
-    vals.forEach((v) => { if (typeof v === 'string') { const m = v.trim().match(DATE_RX); if (m) t.push([+m[1], +m[2], +m[3]]); } });
-    const h = String(header || '');
-    const hint = /\bdd\W*mm\b/i.test(h) ? 'dmy' : /\bmm\W*dd\b/i.test(h) ? 'mdy' : null;
-    if (!t.length) return { order: hint || 'mdy', basis: 'none', count: 0 };
-    const dmyProof = t.filter((x) => x[0] > 12).length, mdyProof = t.filter((x) => x[1] > 12).length;
-    if (dmyProof && !mdyProof) return { order: 'dmy', basis: 'values', count: t.length };
-    if (mdyProof && !dmyProof) return { order: 'mdy', basis: 'values', count: t.length };
-    if (dmyProof && mdyProof) return { order: dmyProof >= mdyProof ? 'dmy' : 'mdy', basis: 'mixed', count: t.length };
-    const lim = (now || Date.now()) + 36 * 3600e3;
-    const score = (o) => { let fut = 0, lo = Infinity, hi = -Infinity; t.forEach((x) => { const d = o === 'dmy' ? x[0] : x[1], mo = o === 'dmy' ? x[1] : x[0], ts = Date.UTC(x[2], mo - 1, d); if (ts > lim) fut++; lo = Math.min(lo, ts); hi = Math.max(hi, ts); }); return { fut, span: (hi - lo) / 864e5 }; };
-    const a = score('dmy'), b = score('mdy');
-    if (a.fut !== b.fut) return { order: a.fut < b.fut ? 'dmy' : 'mdy', basis: 'plausibility', count: t.length };
-    const lo = Math.min(a.span, b.span), hi = Math.max(a.span, b.span);
-    if (hi - lo > 45 && hi > lo * 3) return { order: a.span < b.span ? 'dmy' : 'mdy', basis: 'plausibility', count: t.length };
-    return { order: hint || 'mdy', basis: hint ? 'header' : 'default', count: t.length };
+  const toISO = (v) => parseDate(v).iso;
+  // The column heading says mm-dd-yyyy. If the text dates in it can only be day-first (13-11-2026 and none like 11-13-2026), the staff
+  // typed the whole column day-first, so reading it month-first would scramble it: read it day-first and report it.
+  function textDateOrder(vals) {
+    let dmy = 0, mdy = 0;
+    const texts = vals.filter((v) => typeof v === 'string' && DATE_RX.test(v.trim()));
+    texts.forEach((v) => { const m = v.trim().match(DATE_RX); if (+m[1] > 12 && +m[2] <= 12) dmy++; else if (+m[2] > 12 && +m[1] <= 12) mdy++; });
+    if (dmy <= mdy) return { order: 'mdy', dmy, mdy };
+    // evidence of day-first typing: accept it only if reading everything that way also gives the tighter survey period
+    const span = (o) => { const t = texts.map((v) => Date.parse(parseDate(v, o).iso + 'T00:00:00Z')).filter((x) => !isNaN(x)); return t.length ? Math.max(...t) - Math.min(...t) : 0; };
+    return { order: span('dmy') <= span('mdy') ? 'dmy' : 'mdy', dmy, mdy };
   }
 
   // ---------- phones ----------
@@ -208,6 +376,7 @@
     hotspot: /^hotspot/i,
     cps: /^cps/i,
     top: /^top\s*\d+\s*habitations/i,
+    review: /^political\s+(classification\s+)?(review|overrides?|corrections?)$/i,
   };
   function findSheet(wb, key) {
     // NEW FORMAT: the master sheet may be called "Master - Final" (the hidden "Master Old" never matches)
@@ -348,21 +517,42 @@
     for (let g = 0; g < 8; g++) groups.push({ name: c1 + g * 4, pct: c1 + g * 4 + 1, lean: c1 + g * 4 + 2, inf: c1 + g * 4 + 3, sub: g >= 5 });
     const rawHeaders = M.headers;
 
-    const dateInfo = detectDateOrder(M.rows.map(({ r }) => r[C.date]), M.headers[C.date], opts.now);
-    if (dateInfo.count) {
-      const how = { values: 'from values such as 13-11-2026 or 11-13-2026 that can only be read one way', mixed: 'most dates can only be read this way (a few are typed the other way round: check them)', plausibility: 'because the other way gives dates in the future or a very long survey period', header: 'from the column heading', default: 'by default' }[dateInfo.basis];
-      issue('info', 'date-format', names.master, '', '', '', dateInfo.count + (dateInfo.count === 1 ? ' date is' : ' dates are') + ' typed as text and read as ' + (dateInfo.order === 'dmy' ? 'day-month-year (06-11-2026 is 6 November)' : 'month-day-year (06-11-2026 is 11 June)') + ', ' + how + '.');
-    }
     const nowMs = opts.now || Date.now();
+    // A date far from all the others whose day and month, swapped, fall inside the survey period is almost certainly a typing slip
+    // (Excel and people mix up 06-11 and 11-06). Those are corrected, counted, and listed so the Excel can be fixed at source.
+    const tOrder = textDateOrder(M.rows.map(({ r }) => r[C.date]));
+    const rawDates = M.rows.map(({ r }) => parseDate(r[C.date], tOrder.order));
+    if (tOrder.order === 'dmy') {
+      const n = rawDates.filter((x) => x.text).length;
+      issue('warn', 'date-not-mmddyyyy', names.master, '', '', '', n + ' dates are typed as text day-first (for example ' + (rawDates.find((x) => x.text && x.proof) || {}).text + ') although the heading says mm-dd-yyyy. The whole column was read day-first so the dates are right. Enter dates as mm-dd-yyyy.');
+    }
+    const swapped = new Map();
+    {
+      const isos = rawDates.map((x) => x.iso).filter(Boolean).sort();
+      if (isos.length >= 5) {
+        const dayNo = (iso) => Date.parse(iso + 'T00:00:00Z') / 864e5, med = dayNo(isos[Math.floor(isos.length / 2)]);
+                rawDates.forEach((x, i) => {
+          if (!x.iso || Math.abs(dayNo(x.iso) - med) <= 60) return;
+          const [y, m, d] = x.iso.split('-');
+          if (+d > 12 || m === d) return;
+          const sw = y + '-' + d + '-' + m, sd = dayNo(sw);
+          if (Math.abs(sd - med) <= 60 && sd * 864e5 <= nowMs + 36 * 3600e3) swapped.set(i, sw);
+        });
+      }
+    }
     const recs = [];
     M.rows.forEach(({ r }, ri) => {
       const line = M.hi + ri + 2;
       const ac = num(r[C.acNo]);
       const habRaw = clean(r[C.hab]);
       if (ac == null || !habRaw) return;
-      const date = toISO(r[C.date], dateInfo.order);
+      const pd = rawDates[ri], date = swapped.get(ri) || pd.iso;
+      if (swapped.has(ri)) { bump('date-swapped'); issue('warn', 'date-swapped', names.master, line, acName[ac] || ac, habRaw, 'Date ' + mdy(pd.iso) + ' is far from all the other dates, so day and month look swapped. ' + mdy(date) + ' was used. Correct it in Excel (mm-dd-yyyy).'); }
       if (!date) issue('warn', 'bad-date', names.master, line, acName[ac] || ac, habRaw, 'Date could not be read');
-      else if (Date.parse(date + 'T00:00:00Z') > nowMs + 36 * 3600e3) issue('warn', 'date-future', names.master, line, acName[ac] || ac, habRaw, 'Date ' + date + ' is in the future: check day and month are the right way round');
+      else {
+        if (pd.text && ((pd.dayFirst && tOrder.order === 'mdy' && pd.proof) || (!pd.dayFirst && tOrder.order === 'dmy' && pd.proof))) issue('warn', 'date-not-mmddyyyy', names.master, line, acName[ac] || ac, habRaw, 'Date "' + pd.text + '" is not mm-dd-yyyy. It was read as ' + mdy(date) + '. Enter it as mm-dd-yyyy.');
+        if (Date.parse(date + 'T00:00:00Z') > nowMs + 36 * 3600e3) issue('warn', 'date-future', names.master, line, acName[ac] || ac, habRaw, 'Date ' + mdy(date) + ' is in the future. Check that month and day are the right way round (mm-dd-yyyy).');
+      }
       const tg = matchTarget(ac, habRaw, names.master, line);
       const rec = {
         line, date, acNo: ac, ac: acName[ac] || clean(r[C.ac]) || String(ac), by: clean(r[C.by]),
@@ -400,23 +590,6 @@
         bump('percent-sum-off');
         issue('warn', 'percent-sum-off', names.master, line, rec.ac, rec.hab, `Main caste percentages add up to ${rec.pctSum}%`);
       }
-      // caste-weighted lean estimate (main castes only)
-      const share = { BJP: 0, INC: 0, JDS: 0, UNK: 0 };
-      mains.forEach((c) => {
-        if (c.lean === 'BJP' || c.lean === 'INC' || c.lean === 'JDS') share[c.lean] += c.pct;
-        else if (c.lean === 'SPLIT') {
-          const ps = c.partiesMentioned.length ? c.partiesMentioned : ['BJP', 'INC'];
-          ps.forEach((k) => { share[k] += c.pct / ps.length; });
-        } else share.UNK += c.pct;
-      });
-      const known = share.BJP + share.INC + share.JDS;
-      rec.leanShare = known > 0 ? { BJP: share.BJP / known * 100, INC: share.INC / known * 100, JDS: share.JDS / known * 100 } : null;
-      rec.leanCoverage = Math.round(known);
-      if (rec.leanShare) {
-        const s = rec.leanShare, top = Object.keys(s).sort((a, b) => s[b] - s[a]);
-        rec.leanTop = s[top[0]] - s[top[1]] < 5 ? 'CLOSE' : top[0];
-      } else rec.leanTop = '';
-
       // party text
       const P = {};
       const put = (k, idx) => { const t = text(r[idx]); if (t.cleared) bump('placeholder-cleared'); P[k] = t.v; };
@@ -457,9 +630,9 @@
       fill(newer.parties, older.parties); fill(newer.hot, older.hot); fill(newer.cps, older.cps);
       if (!newer.castes.length) {
         newer.castes = older.castes;
-        // HOSTED-FIX 1: the lean estimate, caste total and contact list are derived from the caste blocks,
-        // so they must travel with them. Without this a merged habitation showed "Unclear" lean and lost its contacts.
-        newer.leanShare = older.leanShare; newer.leanCoverage = older.leanCoverage; newer.leanTop = older.leanTop; newer.pctSum = older.pctSum;
+        // HOSTED-FIX 1: the caste total and contact list are derived from the caste blocks,
+        // so they must travel with them. Without this a merged habitation lost its contacts.
+        newer.pctSum = older.pctSum;
         if (!newer.infl.length) newer.infl = older.infl;
       }
       // HOSTED-FIX 2: issue themes and the "blank:" notes were computed before the blanks were filled from the earlier row,
@@ -476,6 +649,39 @@
     });
     const records = [...merged.values()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.acNo - b.acNo);
     records.forEach((r, i) => { r.id = i + 1; r.sec = sectionPresence(r); });
+
+    // OPTIONAL sheet "Political Review": a person's correction of one caste's political classification in one habitation.
+    // The original answer is never changed. The automatic class is kept next to the correction, and every correction is counted and shown as reviewed.
+    if (names.review) {
+      const RV = readAOA(XLSX, wb, names.review, (r) => r && r.some((c) => /^(habitation|village)/i.test(String(c || '').trim())));
+      const rf = colFinder(RV.headers);
+      const cAc = rf('AC No'), cHab = rf('Habitation') >= 0 ? rf('Habitation') : rf('Village'), cCaste = rf('Caste'), cNew = rf('Corrected'), cNote = rf('Reviewer note');
+      const corr = (v) => {
+        const t = clean(v).toLowerCase().replace(/[^a-z0-9ಀ-೿]/g, '');
+        if (!t) return null;
+        if (/^(bjp|ಬಿಜೆಪಿ)/.test(t)) return 'BJP';
+        if (/^(inc|congress|ಕಾಂಗ್ರೆಸ್)/.test(t)) return 'INC';
+        if (/^(jds|jd|ಜೆಡಿಎಸ್)/.test(t)) return 'JDS';
+        if (/^(multi|multiple|split|mixed|both)/.test(t)) return 'MULTI';
+        if (/^unclear/.test(t)) return 'UNCLEAR';
+        return undefined;
+      };
+      if (cHab < 0 || cCaste < 0 || cNew < 0) issue('warn', 'review-invalid', names.review, '', '', '', 'The Political Review sheet needs the columns: AC No, Habitation, Caste, Corrected classification. It was not applied.');
+      else RV.rows.forEach(({ r }, ri) => {
+        const line = RV.hi + ri + 2, hab = clean(r[cHab]), nc = corr(r[cNew]);
+        if (!hab && !clean(r[cNew])) return;
+        if (nc === null) return;
+        const ac = cAc >= 0 ? num(r[cAc]) : null;
+        if (nc === undefined) { issue('warn', 'review-invalid', names.review, line, acName[ac] || '', hab, 'Corrected classification "' + clean(r[cNew]) + '" is not one of BJP, INC, JD(S), Multiple, Unclear.'); return; }
+        const rec = records.find((x) => (ac == null || x.acNo === ac) && keyHab(x.hab) === keyHab(hab));
+        const cname = canonCaste(r[cCaste]).name;
+        const items = rec ? rec.castes.filter((c) => !c.sub && c.name === cname) : [];
+        if (!items.length) { issue('warn', 'review-unmatched', names.review, line, acName[ac] || '', hab, 'No ' + (cname || 'caste') + ' answer found for this habitation, so the correction was not applied.'); return; }
+        items.forEach((c) => { c.cls0 = classifyInclination(c.leanText).cls; c.cls = nc; c.ovr = true; c.how = 'override'; c.why = ''; c.note = clean(r[cNote]); });
+        bump('political-reviewed');
+      });
+    }
+    enrichPolitics({ records });
 
     // NEW FORMAT: when a section has no sheet of its own, its completion is the flag in the target sheet.
     // Compare that flag with what Master actually contains and report any difference (nothing is hidden or invented).
@@ -510,6 +716,18 @@
     });
 
     // --- stats
+    // dates far from the rest of the survey are almost always a day/month mix-up: flag them (they are not changed)
+    {
+      const ds0 = records.map((r) => r.date).filter(Boolean).sort();
+      if (ds0.length >= 5) {
+        const med = Date.parse(ds0[Math.floor(ds0.length / 2)] + 'T00:00:00Z');
+        records.forEach((r) => {
+          if (!r.date) return;
+          const off = Math.round((Date.parse(r.date + 'T00:00:00Z') - med) / 864e5);
+          if (Math.abs(off) > 60) issue('warn', 'date-outlier', names.master, r.line, r.ac, r.hab, 'Date ' + mdy(r.date) + ' is ' + Math.abs(off) + ' days ' + (off < 0 ? 'before' : 'after') + ' the typical survey date (' + mdy(ds0[Math.floor(ds0.length / 2)]) + '). Check month and day are the right way round (mm-dd-yyyy).');
+        });
+      }
+    }
     const latest = records.map((r) => r.date).filter(Boolean).sort().pop() || '';
     const firstDay = records.map((r) => r.date).filter(Boolean).sort()[0] || '';
     const acList = Object.keys(acName).map(Number).sort((a, b) => a - b).map((n) => {
@@ -519,7 +737,7 @@
       return { acNo: n, name: acName[n], staff: staff.join(', '), target: ts.length, completed: ts.filter((t) => t.status === 'Completed').length, started: ts.filter((t) => t.status !== 'Not started').length, submitted: recsAC.length };
     });
     const dataset = {
-      v: 1, builtAt: new Date().toISOString(), sourceName: opts.fileName || '', latest, firstDay, dateOrder: dateInfo.order, dateOrderBasis: dateInfo.basis,
+      v: 1, builtAt: new Date().toISOString(), sourceName: opts.fileName || '', latest, firstDay,
       sheets: names, catCounts, rawRows: recs.length,
       coverageSource: catDefs.map(([k], ci) => (names[k] ? 'sheet' : flagCol[ci] >= 0 ? 'top-sheet-flag' : 'none')),
       records,
@@ -529,7 +747,7 @@
   }
 
   // ---------- Excel export of the cleaned data ----------
-  const LEAN_LABEL = { BJP: 'BJP', INC: 'INC', JDS: 'JD(S)', SPLIT: 'Split', '': '' };
+  const LEAN_LABEL = { BJP: 'BJP', INC: 'INC', JDS: 'JD(S)', SPLIT: 'Multiple / split', '': '' };
   function buildExport(XLSX, ds) {
     const wb = XLSX.utils.book_new();
     const head = ['Date', 'AC No', 'AC Name', 'Submitted by', 'Habitation', 'Approx. population', 'Taluk Panchayat', 'Zilla Panchayat', 'Hobli'];
@@ -538,20 +756,19 @@
       'JD(S) position', 'JD(S) leaders', 'JD(S) influential castes', 'JD(S) remarks', 'Other parties', 'Other party position', 'Other party leaders', 'Other party castes', 'Other party remarks',
       'Temples / Mathas', 'Festivals', 'Apolitical individuals', 'Media / journalists', 'Social media influencers', 'NGOs', 'Caste associations', 'Labour unions', 'Resident welfare associations',
       'Major administrative issues', 'Local body scenario', 'Political scenario',
-      'Estimated BJP %', 'Estimated INC %', 'Estimated JD(S) %', 'Lean (caste-weighted)', 'Main caste % total', 'Issue themes', 'Data notes');
+      'Reported inclination (habitation level)', 'Main caste % total', 'Issue themes', 'Data notes');
     const aoa = [head];
     ds.records.forEach((r) => {
-      const row = [r.date, r.acNo, r.ac, r.by, r.hab, r.cps.pop == null ? '' : r.cps.pop, r.cps.taluk, r.cps.zilla, r.cps.hobli];
+      const row = [mdy(r.date), r.acNo, r.ac, r.by, r.hab, r.cps.pop == null ? '' : r.cps.pop, r.cps.taluk, r.cps.zilla, r.cps.hobli];
       for (let s = 1; s <= 8; s++) {
         const c = r.castes.find((x) => x.slot === s), inf = r.infl.find((x) => x.slot === s);
-        row.push(c ? c.name : '', c && c.pct != null ? c.pct : '', c ? (LEAN_LABEL[c.lean] || '') : '', c ? c.leanText : '', inf ? (inf.who + (inf.phones.length ? ' ' + inf.phones.join(', ') : '')).trim() : '');
+        row.push(c ? c.name : '', c && c.pct != null ? c.pct : '', c ? (c.cls && c.cls !== 'MISSING' ? CLS_LABEL[c.cls] : '') + (c && c.ovr ? ' (reviewed)' : '') : '', c ? c.leanText : '', inf ? (inf.who + (inf.phones.length ? ' ' + inf.phones.join(', ') : '')).trim() : '');
       }
       const P = r.parties, H = r.hot, C = r.cps;
       row.push(P.bjpPos, P.bjpLead, P.bjpCastes, P.bjpRem, P.incPos, P.incLead, P.incCastes, P.incRem, P.jdsPos, P.jdsLead, P.jdsCastes, P.jdsRem, P.othParty, P.othPos, P.othLead, P.othCastes, P.othRem,
         H.temples, H.festivals, H.apolitical, H.media, H.social, H.ngos, H.assoc, H.unions, H.rwa, C.issues, C.localBody, C.polScenario);
       const notes = ds.issues.filter((i) => i.hab === r.hab && i.sheet === ds.sheets.master && i.sev === 'warn').map((i) => i.msg).join(' | ');
-      row.push(r.leanShare ? Math.round(r.leanShare.BJP) : '', r.leanShare ? Math.round(r.leanShare.INC) : '', r.leanShare ? Math.round(r.leanShare.JDS) : '',
-        r.leanTop === 'CLOSE' ? 'Close' : (LEAN_LABEL[r.leanTop] || ''), r.pctSum, (C.themes || []).join(', '), notes);
+      row.push(CLS_LABEL[r.polCat] || '', r.pctSum, (C.themes || []).join(', '), notes);
       aoa.push(row);
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Cleaned Master');
@@ -561,8 +778,18 @@
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cov), 'Coverage Tracker');
 
     const inf = [['Date', 'AC', 'Habitation', 'Submitted by', 'Caste', 'Contact person (text)', 'Mobile', 'Unusable numbers']];
-    ds.records.forEach((r) => r.infl.forEach((i) => inf.push([r.date, r.ac, r.hab, r.by, i.caste, i.who, i.phones.join(', '), i.badPhones.join(', ')])));
+    ds.records.forEach((r) => r.infl.forEach((i) => inf.push([mdy(r.date), r.ac, r.hab, r.by, i.caste, i.who, i.phones.join(', '), i.badPhones.join(', ')])));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(inf), 'Influencers');
+
+    // political analysis: caste-level summary and every flagged answer, with the original wording
+    const pa = politicalAnalysis(ds.records);
+    const cs = [['Caste', 'Habitations with this caste', 'BJP-dominant', 'INC-dominant', 'JD(S)-dominant', 'Multiple parties / split', 'Unclear', 'Conflicting', 'Missing', 'Valid answers', 'Small sample (under ' + POL.MIN_HABS + ' habitations)', 'Answers with stated percentages']];
+    pa.castes.sort((a, b) => b.habs - a.habs || a.name.localeCompare(b.name)).forEach((o) => cs.push([o.name, o.habs, o.BJP, o.INC, o.JDS, o.MULTI, o.UNCLEAR, o.CONFLICT, o.MISSING, o.valid, o.small ? 'Yes' : '', o.numeric]));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cs), 'Caste Inclination');
+    const pf = [['Issue category', 'Affected records', 'AC No', 'AC Name', 'Habitation', 'Caste', 'Original response', 'Automated classification', 'Detail', 'Suggested action', 'Corrected classification', 'Reviewer note']];
+    pa.groups.forEach((g) => g.entries.forEach((e) => pf.push([g.label, g.n, e.acNo, e.ac, e.hab, e.caste, e.text, e.clsLabel + (e.ovr ? ' (reviewed)' : ''), g.note, g.action, '', ''])));
+    pa.rows.forEach((e) => pf.push([e.label, 1, e.acNo, e.ac, e.hab, e.caste, e.text, e.clsLabel + (e.ovr ? ' (reviewed)' : ''), e.note || '', e.action, '', '']));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pf), 'Political Flags');
 
     const log = [['Severity', 'Type', 'Sheet', 'Row', 'AC', 'Habitation', 'What to fix']];
     ds.issues.forEach((i) => log.push([i.sev, i.type, i.sheet, i.row, i.ac, i.hab, i.msg]));
@@ -657,7 +884,7 @@
     return { errors, warnings };
   }
 
-  const api = { cleanWorkbook, buildExport, classifyLean, canonCaste, pct, phones, text, themesIn, validateWorkbook, validateDataset };
+  const api = { cleanWorkbook, buildExport, classifyLean, classifyInclination, enrichPolitics, politicalAnalysis, entriesOf, habCat, CLS_LABEL, FLAGS, POL, canonCaste, pct, phones, text, themesIn, validateWorkbook, validateDataset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LSA = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 

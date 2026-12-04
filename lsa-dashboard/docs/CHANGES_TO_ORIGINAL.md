@@ -66,11 +66,34 @@ Neither changes a classification rule or a calculation; both make the merged rec
   The per-tab constituency/lean selects were replaced by the global bar. Calculations and cleaning are unchanged; `full` is the whole upload,
   `ds` is the filtered view that the presentable tabs draw from.
 
-## Date reading fix (December 2026, reported bug)
-The original code read every date typed as text as month-first (06-11-2026 = 11 June). Workbooks whose staff type day-first dates (06-11-2026 = 6 November)
-therefore showed the wrong months. `processing.js` now decides the order for the column: values with a day above 12 settle it, then plausibility
-(no dates in the future, a compact survey period), then the column heading. Each value that can only be read one way is read that way.
-Real Excel date cells are unaffected. Data quality shows a note saying how text dates were read, and a warning for any date in the future.
+## Dates: mm-dd-yyyy everywhere (December 2026, reported bug)
+* Every date on screen (header, charts, tables, history, drawers) and in the cleaned Excel is shown as **mm-dd-yyyy**.
+* Reading: real Excel dates are used as they are. Text dates are read as mm-dd-yyyy (the workbook heading). If a text column is provably typed
+  day-first (values like 13-11-2026, and reading it that way gives the tighter survey period) it is read day-first and reported once in Data quality.
+* Safety nets (Data quality): a date far from all the others whose day and month, swapped, fit the survey period is corrected and listed
+  (*Day and month look swapped*); any other far-off date is listed (*Date far from the others*); future dates are listed. Nothing is changed silently.
+
+## Political analysis and analytical data quality (Politics and Data quality tabs)
+* **Reported inclination, not voter preference.** Each caste answer in each habitation is read once (`classifyInclination`) into BJP-dominant, INC-dominant,
+  JD(S)-dominant, Multiple parties / split, Unclear (text, no party readable) or Missing (blank). Two slots naming the same caste in one habitation are merged
+  (a disagreement is a *Conflicting* entry); duplicate habitation rows were already merged, so nothing is counted twice.
+* **Removed:** the population-weighted "estimated lean %" (caste % × habitation population, splits shared equally). It assumed shares that the source never states.
+  Caste population is now used only to order the largest castes.
+* **Percentages only when written.** If an answer itself says "60% BJP, 40% INC" those numbers decide the class; a stated minority (e.g. "25% BJP") is not called
+  BJP-dominant and is flagged. Nothing is assumed otherwise.
+* **Habitation level** (`habCat`): a habitation is shown under a party when more of its caste answers name it than any other answer; otherwise Multiple / split.
+* **Charts:** *Estimated lean by constituency* (records used, Multiple and Unclear separate, labelled survey-based) and *How each caste group leans*
+  (habitations covered, valid/unclear/conflicting/missing, small-sample badge, and a visible "not the preference of the whole caste" note when every answer names one party).
+  A methodology note sits under the charts. Constituency and other filters still apply.
+* **Data quality > Political Data Validation and Analytical Flags:** nine checks (single-party concentration, high concentration, insufficient coverage,
+  unclear, conflicting, split, requires review, missing, possible mismatch) with affected-record counts, constituency / category / caste / text filters, and for every
+  flag the constituency, habitation, caste, original response, automatic class and suggested action. Thresholds (`POL`): small sample under 5 habitations,
+  high concentration 80% of at least 5 valid answers, conflict when a second party has 2+ answers and 25%+ of valid answers.
+* **Manual correction without overwriting:** an optional sheet named **Political Review** (AC No, Habitation, Caste, Corrected classification, Reviewer note). The original
+  text is untouched; the automatic class is kept beside the correction; reviewed answers are marked and counted; unmatched or invalid rows are reported.
+* **Cleaned Excel:** new sheets *Caste Inclination* and *Political Flags* (with blank "Corrected classification" and "Reviewer note" columns to copy into Political Review).
+  The *Cleaned Master* column "Reported inclination (habitation level)" replaces the four estimated-percentage columns.
+* Older saved datasets are re-classified when loaded (`enrichPolitics`), so no database change is needed. One spelling variant of Congress (ಕಂಗ್ರೆಸ್/ಕಂಗ್ರೇಸ್) was added to the party keywords.
 
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).

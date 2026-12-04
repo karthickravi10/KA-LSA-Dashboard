@@ -13,6 +13,7 @@ import './fake-supabase.mjs';
 import { serve } from './static-server.mjs';
 const require = createRequire(import.meta.url);
 const XLSX = require('../../public/vendor/xlsx.full.min.js');
+const LSAP = require('../../public/js/processing.js');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const FX = (n) => join(root, 'tests', 'fixtures', n);
 const API = 'http://localhost:54321', SITE = 'http://localhost:8788';
@@ -48,7 +49,7 @@ async function newPage(ctx, label) {
 }
 const T = (page, sel) => page.$eval(sel, (e) => e.innerText).catch(() => '');
 const waitFor = (page, fn, arg, ms) => page.waitForFunction(fn, { timeout: ms || 15000 }, arg);
-const waitMain = (page, re) => waitFor(page, (s) => new RegExp(s, 'i').test(document.querySelector('#main').innerText), re.source);
+const waitMain = (page, re) => waitFor(page, (s) => new RegExp(s, 'i').test(document.querySelector('#main').innerText), re.source).catch(async (e) => { throw new Error(e.message + ' waiting for ' + re + '; page shows: ' + JSON.stringify((await T(page, '#main')).slice(0, 400))); });
 const waitModal = (page, re) => waitFor(page, (s) => new RegExp(s, 'i').test(document.querySelector('#modal').innerText), re.source);
 const visible = (page, sel) => page.$eval(sel, (e) => !e.hidden && e.offsetParent !== null).catch(() => false);
 async function login(page, email, pw) {
@@ -107,7 +108,7 @@ await ck('workbook with a renamed column names the column', async () => {
 });
 await ck('good workbook uploads, shows progress, and publishes', async () => {
   await upload(admin, 'good.xlsx'); await waitModal(admin, /Upload complete/);
-  const m = await T(admin, '#modal'); has(m, /5 habitations from 6 Master rows/); has(m, /Data through 1 Dec 2026/);
+  const m = await T(admin, '#modal'); has(m, /5 habitations from 6 Master rows/); has(m, /Data through 12-01-2026/);
   await closeModal(admin);
   const rows = await sql("select status, original_filename, records_processed, latest_data_date::text d, uploaded_by_email from public.uploads");
   eq(rows.length, 1); eq(rows[0].status, 'published'); eq(rows[0].original_filename, 'good.xlsx'); eq(rows[0].records_processed, 5); eq(rows[0].d, '2026-12-01'); eq(rows[0].uploaded_by_email, 'admin@lsa.test');
@@ -117,7 +118,7 @@ await ck('good workbook uploads, shows progress, and publishes', async () => {
 });
 
 console.log('dashboard content (all six tabs)');
-await ck('header shows file name, upload date and latest data date', async () => { const f = await T(admin, '#fresh'); has(f, /Data through 1 Dec 2026/); has(f, /uploaded \d+ \w+ 2026/); has(f, /good\.xlsx/); });
+await ck('header shows file name, upload date and latest data date', async () => { const f = await T(admin, '#fresh'); has(f, /Data through 12-01-2026/); has(f, /uploaded \d\d-\d\d-2026, \d+:\d\d [ap]m/); has(f, /good\.xlsx/); });
 await ck('Overview: AC-wise completion, KPIs, per-day chart, forms received', async () => {
   const m = await T(admin, '#main'); has(m, /3\s*of 7/); has(m, /43% of target · 1 in progress/); has(m, /Alpha \(SC\)/); has(m, /Habitations submitted per day/);
   has(m, /Caste\s*4 \/ 7/); has(m, /Parties\s*3 \/ 7/); has(m, /Hotspots\s*3 \/ 7/); has(m, /CPS & Admin\s*3 \/ 7/);
@@ -132,12 +133,13 @@ await ck('Habitations: 5 rows, Kannada renders, filters work, detail drawer open
   await admin.click('tbody tr.click'); await waitFor(admin, () => document.querySelector('.drawer'));
   has(await T(admin, '.drawer'), /ಹೊಸಹಳ್ಳಿ/); await admin.click('.drawer [data-close]'); await admin.$eval('#q', (e) => (e.value = '')); await admin.type('#q', 'Hosahalli');
   await admin.click('tbody tr.click'); await waitFor(admin, () => document.querySelector('.drawer'));
-  const dr = await T(admin, '.drawer'); has(dr, /ರಸ್ತೆ ಮತ್ತು ಕುಡಿಯುವ ನೀರಿನ ಸಮಸ್ಯೆ/); has(dr, /Lingayat/); has(dr, /BJP 45% · INC 25% · JD\(S\) 30%/); has(dr, /Roads/);
+  const dr = await T(admin, '.drawer'); has(dr, /ರಸ್ತೆ ಮತ್ತು ಕುಡಿಯುವ ನೀರಿನ ಸಮಸ್ಯೆ/); has(dr, /Lingayat/); has(dr, /Reported inclination\s*Multiple/); has(dr, /not a vote share/); has(dr, /Roads/);
   await admin.click('.drawer [data-close]');
 });
 await ck('Political Parties: lean counts, constituency estimate, positions, table', async () => {
-  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-leaning/);
-  const m = await T(admin, '#main'); has(m, /Political Parties/); has(m, /BJP-leaning\s*2/); has(m, /INC-leaning\s*1/); has(m, /Too close to call\s*1/); has(m, /Position recorded for each party/);
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-dominant/);
+  const m = await T(admin, '#main'); has(m, /Political Parties/); has(m, /BJP-dominant\s*1/); has(m, /INC-dominant\s*2/); has(m, /Multiple parties \/ split\s*1/); has(m, /Unclear\s*1/); has(m, /Position recorded for each party/);
+  has(m, /Estimated lean by constituency/); has(m, /Survey-based estimate/); has(m, /4 habitation records used/); has(m, /1 with no inclination recorded/); has(m, /How each caste group leans/); has(m, /habitations? covered/); not(m, /BJP-leaning|Too close to call/);
   eq(await admin.$$eval('tbody tr.click', (r) => r.length), 5);
   await admin.type('#ppq', 'Chikka'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 1);
 });
@@ -179,12 +181,12 @@ await ck('Data quality sits alone at the bottom-left; presentable tabs are above
 await ck('lean buttons filter every tab and show the count; Clear resets', async () => {
   await admin.click('button.tab[data-tab=master]'); await admin.$eval('#q', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
   await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /Key insights/);
-  eq(await gcount(admin), 5); await admin.click('[data-glean=BJP]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 2);
+  eq(await gcount(admin), 5); await admin.click('[data-glean=INC]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 2);
   has(await T(admin, '#tabs'), /Master – Final\s*2/); await admin.click('button.tab[data-tab=master]'); await waitFor(admin, () => document.querySelectorAll('tbody tr.click').length === 2);
   await admin.click('[data-act=clearg]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 5);
 });
 await ck('a filter with no matches shows a friendly message and a way out', async () => {
-  await admin.select('#gac', '3'); await admin.click('[data-glean=BJP]'); await waitMain(admin, /No habitations match these filters/);
+  await admin.select('#gac', '3'); await admin.click('[data-glean=INC]'); await waitMain(admin, /No habitations match these filters/);
   await admin.click('#main [data-act=clearg]'); await waitFor(admin, () => +document.querySelector('.gcount b').innerText === 5);
 });
 await ck('insight cards are clickable and apply their filter', async () => {
@@ -196,8 +198,8 @@ await ck('insight cards are clickable and apply their filter', async () => {
   await admin.click('[data-act=clearg]');
 });
 await ck('KPI cards and chart rows click through (party KPI -> filtered Master)', async () => {
-  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-leaning/);
-  await admin.click('.kpi.go'); await waitFor(admin, () => /Master – Final/.test(document.querySelector('#ptitle').innerText) && document.querySelectorAll('tbody tr.click').length === 2);
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-dominant/);
+  await admin.click('.kpi.go[data-go*="lean=INC"]'); await waitFor(admin, () => /Master – Final/.test(document.querySelector('#ptitle').innerText) && document.querySelectorAll('tbody tr.click').length === 2);
   await admin.click('[data-act=clearg]');
 });
 await ck('selecting a day in the per-day chart lists its habitations', async () => {
@@ -214,24 +216,24 @@ await ck('heat-map cell filters to a constituency and caste', async () => {
 console.log('persistence and download');
 await ck('reload keeps the data and the session (served from the database)', async () => {
   await admin.reload({ waitUntil: 'domcontentloaded' }); await waitFor(admin, () => document.querySelector('#tabs') && !document.querySelector('#tabs').hidden);
-  has(await T(admin, '#fresh'), /Data through 1 Dec 2026/);
+  has(await T(admin, '#fresh'), /Data through 12-01-2026/);
   eq(await admin.evaluate(() => localStorage.getItem('lsa-dataset')), null, 'dataset must not be cached in localStorage');
 });
 await ck('cleaned Excel downloads as a valid workbook', async () => {
   await admin.click('#dl'); let f; for (let i = 0; i < 40 && !f; i++) { await new Promise((r) => setTimeout(r, 250)); f = readdirSync(dl).find((x) => x.endsWith('.xlsx')); }
   if (!f) throw new Error('no file downloaded'); eq(f, 'LSA_Habitation_Cleaned_2026-12-01.xlsx');
-  const wb = XLSX.read(readFileSync(join(dl, f)), { type: 'buffer' }); eq(wb.SheetNames.join(','), 'Cleaned Master,Coverage Tracker,Influencers,Data Quality Log');
+  const wb = XLSX.read(readFileSync(join(dl, f)), { type: 'buffer' }); eq(wb.SheetNames.join(','), 'Cleaned Master,Coverage Tracker,Influencers,Caste Inclination,Political Flags,Data Quality Log');
   eq(XLSX.utils.sheet_to_json(wb.Sheets['Cleaned Master'], { header: 1 }).length, 6);
 });
 await ck('upload history lists the upload with ID, file, user, date, records, status', async () => {
   await admin.click('#hist'); await waitModal(admin, /good\.xlsx/); const m = await T(admin, '#modal');
-  has(m, /#1/); has(m, /admin@lsa\.test/); has(m, /1 Dec 2026/); has(m, /\b5\b/); has(m, /published/); await closeModal(admin);
+  has(m, /#1/); has(m, /admin@lsa\.test/); has(m, /12-01-2026/); has(m, /\b5\b/); has(m, /published/); await closeModal(admin);
 });
 
 console.log('viewer on a second browser');
 await ck('viewer signs in and sees the same data', async () => {
   await login(viewer, 'viewer@lsa.test', 'Vi3wer-pass!'); await waitFor(viewer, () => document.querySelector('#main .hero'));
-  const m = await T(viewer, '#main'); has(m, /3\s*of 7/); has(await T(viewer, '#fresh'), /Data through 1 Dec 2026.*good\.xlsx/s); has(await T(viewer, '#who'), /Viewer/);
+  const m = await T(viewer, '#main'); has(m, /3\s*of 7/); has(await T(viewer, '#fresh'), /Data through 12-01-2026.*good\.xlsx/s); has(await T(viewer, '#who'), /Viewer/);
 });
 await ck('viewer has no upload / download / history controls', async () => {
   for (const s of ['#up', '#dl', '#hist']) eq(await visible(viewer, s), false, s + ' visible');
@@ -254,9 +256,9 @@ await ck('database refuses a viewer who calls the backend directly', async () =>
 console.log('refresh, failed uploads, rollback safety');
 await ck('admin uploads day 2; viewer on the other browser is refreshed automatically', async () => {
   await upload(admin, 'good_day2.xlsx'); await waitModal(admin, /Upload complete/); await closeModal(admin);
-  has(await T(admin, '#fresh'), /Data through 2 Dec 2026/); await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /4\s*of 7/);
+  has(await T(admin, '#fresh'), /Data through 12-02-2026/); await admin.click('button.tab[data-tab=overview]'); await waitMain(admin, /4\s*of 7/);
   await viewer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await waitFor(viewer, () => /Data through 2 Dec 2026/.test(document.querySelector('#fresh').innerText));
+  await waitFor(viewer, () => /Data through 12-02-2026/.test(document.querySelector('#fresh').innerText));
   await waitFor(viewer, () => /New data was uploaded/.test((document.querySelector('#toast') || { innerText: '' }).innerText));
   has(await T(viewer, '#fresh'), /good_day2\.xlsx/);
   const s = await sql("select status, count(*)::int n from public.uploads group by status order by status"); eq(JSON.stringify(s), JSON.stringify([{ status: 'published', n: 1 }, { status: 'superseded', n: 1 }]));
@@ -265,7 +267,7 @@ await ck('admin uploads day 2; viewer on the other browser is refreshed automati
 await ck('wrong workbook is rejected and the previous dataset stays', async () => {
   await upload(admin, 'wrong_workbook.xlsx'); await waitModal(admin, /Upload not completed/);
   has(await T(admin, '#modal'), /wrong workbook/); has(await T(admin, '#modal'), /still showing the previous data/); await closeModal(admin);
-  has(await T(admin, '#fresh'), /Data through 2 Dec 2026/); eq((await sql('select version::int v from public.app_state'))[0].v, 2); eq((await sql('select count(*)::int n from public.uploads'))[0].n, 2);
+  has(await T(admin, '#fresh'), /Data through 12-02-2026/); eq((await sql('select version::int v from public.app_state'))[0].v, 2); eq((await sql('select count(*)::int n from public.uploads'))[0].n, 2);
 });
 await ck('database failure mid-publish: upload marked failed, previous dataset still live for everyone', async () => {
   await post('/__test/fail-next-publish');
@@ -275,7 +277,7 @@ await ck('database failure mid-publish: upload marked failed, previous dataset s
   const f = await sql("select status, error_message from public.uploads where status='failed'"); eq(f.length, 1); has(f[0].error_message, /simulated outage/);
   eq((await sql('select count(*)::int n from public.datasets where upload_id in (select id from public.uploads where status=\'failed\')'))[0].n, 0, 'failed dataset left behind');
   eq((await sql('select version::int v from public.app_state'))[0].v, 2);
-  has(await T(admin, '#fresh'), /Data through 2 Dec 2026/);
+  has(await T(admin, '#fresh'), /Data through 12-02-2026/);
   await viewer.reload({ waitUntil: 'domcontentloaded' }); await waitFor(viewer, () => document.querySelector('#tabs') && !document.querySelector('#tabs').hidden); has(await T(viewer, '#fresh'), /good_day2\.xlsx/);
 });
 await ck('history shows published, superseded and failed uploads', async () => {
@@ -290,6 +292,93 @@ await ck('new-format workbook (Master - Final, flags in Top 30) uploads; section
   await admin.click('button.tab[data-tab=caste]'); await waitMain(admin, /4 of 7 target habitations marked complete/);
   await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /3 of 7 target habitations marked complete/);
   await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Marked complete, no Master row/);
+});
+
+console.log('political analysis and data quality flags');
+await ck('political workbook uploads (with a Political Review sheet)', async () => {
+  await upload(admin, 'politics_review.xlsx'); await waitModal(admin, /Upload complete/); await closeModal(admin);
+});
+const pdx = LSAP.cleanWorkbook(XLSX, XLSX.read(readFileSync(FX('politics_review.xlsx')), { type: 'buffer', cellDates: true }), { now: Date.UTC(2026, 11, 4) });
+const pax = LSAP.politicalAnalysis(pdx.records);
+await ck('Politics: constituency chart counts habitation records, keeps Multiple and Unclear apart, labelled survey-based', async () => {
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Estimated lean by constituency/);
+  const m = await T(admin, '#main');
+  has(m, /Survey-based estimate/); has(m, /10 habitation records used/); has(m, /1 with no inclination recorded/);
+  has(m, /Alpha[\s\S]*7 records used/); has(m, /Beta[\s\S]*3 records used\s*·\s*1 blank/);
+  eq(await admin.$$eval('.stack i', (e) => e.some((x) => /^Multiple parties \/ split: \d+ of/.test(x.dataset.tip))), true, 'multiple segment');
+  eq(await admin.$$eval('.stack i', (e) => e.some((x) => /^Unclear: \d+ of/.test(x.dataset.tip))), true, 'unclear segment');
+});
+await ck('Politics: each caste shows habitations covered, valid/unclear/conflicting/missing, small sample and the single-party qualification', async () => {
+  const m = await T(admin, '#main');
+  has(m, /Lingayat\s*8 habitations covered/); has(m, /BJP 7 · 1 conflicting/);
+  has(m, /All 7 available answers name BJP\. This is the reported inclination in the surveyed records, not the preference of the whole caste/);
+  has(m, /Muslim\s*7 habitations covered[\s\S]*BJP 2 · INC 2 · Multiple 1 · Unclear 1 · 1 missing/);
+  has(m, /Jain\s*1 habitation covered\s*Small sample/);
+  const card = await admin.$$eval('#main .card', (cs) => cs.find((c) => /How each caste group leans/.test(c.innerText)).innerText);
+  not(card, /unanimous|100%/);
+  const rowsTxt = await admin.$$eval('#main .crow', (r) => r.map((x) => x.innerText)); const vk = rowsTxt.find((x) => /^Vokkaliga/.test(x)); has(vk, /JD\(S\) 5/); not(vk, /All \d+ available/, 'Vokkaliga is 5 of 6, not all');
+});
+if (process.env.SHOTS) { await admin.setViewport({ width: 1400, height: 1000 }); await new Promise((r) => setTimeout(r, 1200)); await admin.screenshot({ path: '/tmp/shot_parties.png', fullPage: true }); }
+await ck('Politics: methodology is explained and says nothing is rebalanced; stated percentages counted', async () => {
+  const t = await admin.$eval('details.method', (e) => e.textContent);
+  has(t, /Unit of observation/); has(t, /Nothing is rebalanced/); has(t, /not a number of voters/); has(t, new RegExp(pax.totals.numeric + ' answers do'));
+  has(t, new RegExp(pax.totals.entries + ' caste answers from 11 habitation records'));
+});
+await ck('Politics: constituency filter keeps working and re-counts', async () => {
+  await admin.select('#gac', '2'); await waitMain(admin, /3 records used/);
+  const m = await T(admin, '#main'); has(m, /Lingayat\s*1 habitation covered/); not(m, /Lingayat\s*8 habitations/);
+  await admin.click('[data-act=clearg]'); await waitFor(admin, () => document.querySelector('#gac').value === '');
+});
+await ck('Data quality: the political section lists all nine checks with counts', async () => {
+  await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Political Data Validation and Analytical Flags/);
+  const m = await T(admin, '#polval');
+  for (const l of ['Single-party concentration', 'High political concentration', 'Insufficient caste coverage', 'Unclear inclination', 'Conflicting responses', 'Split inclination', 'Automated classification requiring review', 'Missing inclination', 'Possible classification mismatch']) has(m, new RegExp(l));
+  has(m, /analytical warnings, not proof/); has(m, /Political Review/);
+  has(m, new RegExp(`${pax.totals.entries} caste answers from 11 habitation records · ${pax.totals.valid} valid .*· ${pax.totals.unclear} unclear · ${pax.totals.conflict} conflicting · ${pax.totals.missing} missing · 1 reviewed manually`));
+  has(await T(admin, '#dq'), /political answers to check/);
+});
+if (process.env.SHOTS) { await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Political Data Validation/); await new Promise((r) => setTimeout(r, 1200)); await admin.screenshot({ path: '/tmp/shot_quality.png', fullPage: true }); await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Estimated lean by constituency/); }
+await ck('Data quality: same classes as the Politics tab (totals match)', async () => {
+  const q = await T(admin, '#polval'); const n = +q.match(/(\d+) caste answers from/)[1];
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Estimated lean by constituency/);
+  const t = await admin.$eval('details.method', (e) => e.textContent); eq(+t.match(/(\d+) caste answers from/)[1], n, 'answers counted');
+  await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Political Data Validation/);
+});
+await ck('Data quality: answer-level flags show every required field and the original Kannada', async () => {
+  await admin.select('#vcode', 'mismatch'); await waitFor(admin, () => /Possible classification mismatch/.test(document.querySelector('#polval tbody:last-of-type') ? document.querySelector('#polval').innerText : ''));
+  const m = await T(admin, '#polval');
+  for (const h of ['Issue category', 'Affected records', 'Assembly Constituency', 'Habitation', 'Caste', 'Original response', 'Automated classification', 'Suggested action']) has(m, new RegExp(h, 'i'));
+  has(m, /25% ಬಿಜೆಪಿ/); has(m, /ಪಕ್ಷೇತರ/); not(m, /ಯಾವುದೇ ಪಕ್ಷದ ಜೊತೆ ಗುರುತಿಸಿಕೊಂಡಿಲ್ಲ/, 'reviewed answer must not be flagged again');
+  const rows = await admin.$$eval('#polval tbody tr[data-rec]', (r) => r.length); eq(rows, pax.rows.filter((r) => r.code === 'mismatch').length, 'rows');
+});
+await ck('Data quality: constituency, caste and search filters narrow the flags', async () => {
+  await admin.select('#vcode', 'missing'); eq(await admin.$$eval('#polval tbody tr[data-rec]', (r) => r.length), 1); has(await T(admin, '#polval'), /P4/);
+  await admin.select('#vcode', ''); await admin.select('#vac', '2'); await waitFor(admin, () => /4 habitation records/.test(document.querySelector('#polval').innerText));
+  const b = LSAP.politicalAnalysis(pdx.records.filter((r) => r.acNo === 2)); has(await T(admin, '#polval'), new RegExp(b.totals.entries + ' caste answers from 4 habitation records'));
+  await admin.select('#vac', ''); await admin.select('#vcs', 'Muslim'); await admin.select('#vcode', 'conflict');
+  await waitFor(admin, () => /Habitations report different parties/.test(document.querySelector('#polval').innerText));
+  await admin.click('[data-act=clearv]'); await waitFor(admin, () => document.querySelector('#vcode').value === '' && document.querySelector('#vac').value === '');
+});
+await ck('Data quality: caste-level flag lists its records; single-party caste is not called unanimous', async () => {
+  await admin.select('#vcode', 'single'); await waitFor(admin, () => /Show the 7 records/.test(document.querySelector('#polval').innerText));
+  const m = await admin.$$eval('#polval .tbl:not(.nested)', (es) => es.map((e) => e.textContent).join(' ')); has(m, /Lingayat/); has(m, /not unanimous support/); has(m, /Reddy/); not(m, /Jain/, 'a one-answer caste is not single-party');
+  await admin.click('#polval .tbl details summary'); await waitFor(admin, () => document.querySelectorAll('#polval .nested tbody tr').length >= 7);
+  await admin.click('#polval .nested tbody tr'); await waitFor(admin, () => document.querySelector('.drawer')); await admin.click('.drawer [data-close]');
+  await admin.select('#vcode', '');
+});
+await ck('Reviewed answer keeps the original text, shows the automatic class and the reviewer note; problems with the review sheet are listed', async () => {
+  await admin.type('#vq', 'ಗುರುತಿಸಿಕೊಂಡಿಲ್ಲ'); await waitFor(admin, () => document.querySelectorAll('#polval tbody tr[data-rec]').length >= 1).catch(async (e) => { throw new Error(e.message + ' vq=' + (await admin.$eval('#vq', (x) => x.value)) + ' text=' + JSON.stringify((await T(admin, '#polval')).slice(-600))); });
+  await admin.click('#polval tbody tr[data-rec]'); await waitFor(admin, () => document.querySelector('.drawer'));
+  const dr = await T(admin, '.drawer'); has(dr, /ಯಾವುದೇ ಪಕ್ಷದ ಜೊತೆ ಗುರುತಿಸಿಕೊಂಡಿಲ್ಲ/); has(dr, /reviewed/i); has(dr, /Reviewer note: Says neutral, not BJP/);
+  await admin.click('.drawer [data-close]'); await admin.$eval('#vq', (e) => (e.value = '')); await admin.click('[data-act=clearv]');
+  const q = await T(admin, '#main'); has(q, /Political review row not matched/); has(q, /Political review row not usable/); has(q, /Political classifications corrected by a reviewer/);
+});
+await ck('cleaned Excel download carries the flags with original text', async () => {
+  for (const f of readdirSync(dl)) { try { (await import('node:fs')).unlinkSync(join(dl, f)); } catch (e) {} }
+  await admin.click('#dl'); let f; for (let i = 0; i < 40 && !f; i++) { await new Promise((r) => setTimeout(r, 250)); f = readdirSync(dl).find((x) => x.endsWith('.xlsx')); }
+  if (!f) throw new Error('no file downloaded');
+  const wb = XLSX.read(readFileSync(join(dl, f)), { type: 'buffer' }); const fl = XLSX.utils.sheet_to_json(wb.Sheets['Political Flags'], { header: 1 });
+  eq(fl[0].slice(0, 8).join('|'), 'Issue category|Affected records|AC No|AC Name|Habitation|Caste|Original response|Automated classification'); eq(fl.flat().includes('50% ಬಿಜೆಪಿ 50% ಕಾಂಗ್ರೆಸ್'), true, 'original text');
 });
 
 console.log('sign out and security headers');

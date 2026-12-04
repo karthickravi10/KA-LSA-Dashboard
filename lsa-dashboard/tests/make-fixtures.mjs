@@ -62,7 +62,7 @@ const R1 = row({
 });
 const R2 = row({
   Date: D(2026, 11, 30), 'AC No': 1, 'AC Name': 'Alpha (SC)', 'Submitted by': 'Staff A', Habitation: 'Kudachii',
-  ...castes([['Lingayat', 0.5, 'more BJP, less INC'], ['Kuruba', 0.3, 'Congress'], ['SC - Left', 0.2, 'ಕಾಂಗ್ರೆಸ್']]),
+  ...castes([['Lingayat', 0.5, 'more BJP, less INC'], ['Kuruba / Halumata', 0.3, 'Congress'], ['SC - Left', 0.2, 'ಕಾಂಗ್ರೆಸ್']]),
   'Position of BJP': 'Medium', 'Position of INC': 'Medium', 'Approximate Population': '950', 'Major Administrative Issues': 'ಶಾಲೆ ಮತ್ತು ಆಸ್ಪತ್ರೆ ಬೇಕು', 'Current Political Scenario': 'Close',
 });
 const R3 = row({ // later duplicate of Hosahalli with corrected percentages; blank population/issues are filled from R1
@@ -117,6 +117,37 @@ function newFormat({ master, flags, masterName = 'Master - Final', withOld = tru
 const FLAGS = [[1, 1, 1, 1], [1, 1, 1, 0], [1, 1, 1, 1], [1, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
 save('newformat.xlsx', newFormat({ master: [R1, R2, R3, R4, R5, R6], flags: FLAGS }));
 save('newformat_nomaster.xlsx', (() => { const w = newFormat({ master: [R1], flags: FLAGS, masterName: 'Something else' }); return w; })());
+// Political analysis fixture: controlled answers so every check can be asserted exactly.
+{
+  const PT = [[1, 'Alpha', 'P1', 900], [1, 'Alpha', 'P2', 900], [1, 'Alpha', 'P3', 900], [1, 'Alpha', 'P4', 900], [1, 'Alpha', 'P5', 900], [1, 'Alpha', 'P6', 900], [1, 'Alpha', 'P7', 900],
+    [2, 'Beta', 'Q1', 900], [2, 'Beta', 'Q2', 900], [2, 'Beta', 'Q3', 900], [2, 'Beta', 'Q4', 900]];
+  const pr = (ac, an, hab, date, list) => row({ Date: date, 'AC No': ac, 'AC Name': an, 'Submitted by': 'Staff ' + an, Habitation: hab, 'Approximate Population': 1000, ...castes(list.map((c) => [c[0], 20, c[1], null])) });
+  const rows = [
+    pr(1, 'Alpha', 'P1', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಜೆಡಿಎಸ್'], ['Muslim', 'ಕಾಂಗ್ರೆಸ್'], ['Reddy', 'ಬಿಜೆಪಿ'], ['Kuruba / Halumata', 'ಪಕ್ಷೇತರ']]),
+    pr(1, 'Alpha', 'P1', D(2026, 12, 1), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಜೆಡಿಎಸ್'], ['Muslim', 'ಕಾಂಗ್ರೆಸ್'], ['Reddy', 'ಬಿಜೆಪಿ'], ['Kuruba / Halumata', 'ಪಕ್ಷೇತರ']]),
+    pr(1, 'Alpha', 'P2', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಜೆಡಿಎಸ್'], ['Muslim', 'ಕಾಂಗ್ರೆಸ್ ಮತ್ತು ಬಿಜೆಪಿ ಸಮಾನ'], ['Kuruba / Halumata', 'ಬಿಜೆಪಿ ಆದರೆ ಯಾವುದೇ ಪಕ್ಷದ ಜೊತೆ ಗುರುತಿಸಿಕೊಂಡಿಲ್ಲ']]),
+    pr(1, 'Alpha', 'P3', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಜೆಡಿಎಸ್'], ['Muslim', 'ಸ್ಥಳೀಯ ನಾಯಕರ ಮಾತು ಕೇಳುತ್ತಾರೆ']]),
+    pr(1, 'Alpha', 'P4', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಜೆಡಿಎಸ್'], ['Muslim', null]]),
+    pr(1, 'Alpha', 'P5', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಜೆಡಿಎಸ್'], ['Muslim', 'ಕಾಂಗ್ರೆಸ್']]),
+    pr(1, 'Alpha', 'P6', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Vokkaliga', 'ಕಾಂಗ್ರೆಸ್']]),
+    pr(1, 'Alpha', 'P7', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Reddy', 'ಬಿಜೆಪಿ'], ['Jain', 'ಬಿಜೆಪಿ']]),
+    pr(2, 'Beta', 'Q1', D(2026, 11, 30), [['Muslim', 'BJP'], ['Kuruba / Halumata', '50% ಬಿಜೆಪಿ 50% ಕಾಂಗ್ರೆಸ್']]),
+    pr(2, 'Beta', 'Q2', D(2026, 11, 30), [['Muslim', 'BJP'], ['Kuruba / Halumata', '60% ಕಾಂಗ್ರೆಸ್, 40% ಬಿಜೆಪಿ']]),
+    pr(2, 'Beta', 'Q3', D(2026, 11, 30), [['Lingayat', 'ಬಿಜೆಪಿ'], ['Panchamasali', 'ಕಾಂಗ್ರೆಸ್'], ['Kuruba / Halumata', '25% ಬಿಜೆಪಿ']]),
+    pr(2, 'Beta', 'Q4', D(2026, 11, 30), []),
+  ];
+  const lists = (hs) => hs.map(([ac, h]) => [ac, h]);
+  const w = workbook({ master: rows, caste: lists(PT.map((t) => [t[0], t[2]])), parties: [], hotspot: [], cps: [], targets: PT });
+  save('politics.xlsx', w);
+  const w2 = workbook({ master: rows, caste: lists(PT.map((t) => [t[0], t[2]])), parties: [], hotspot: [], cps: [], targets: PT });
+  XLSX.utils.book_append_sheet(w2, XLSX.utils.aoa_to_sheet([
+    ['AC No', 'Habitation', 'Caste', 'Corrected classification', 'Reviewer note'],
+    [1, 'P2', 'Kuruba', 'Unclear', 'Says neutral, not BJP'],
+    [1, 'Nowhere', 'Kuruba', 'BJP', 'no such habitation'],
+    [1, 'P3', 'Muslim', 'Maybe', 'not a class'],
+  ]), 'Political Review');
+  save('politics_review.xlsx', w2);
+}
 // Bad uploads
 save('missing_sheets.xlsx', workbook({ ...base, omit: ['Parties', 'CPS'] }));
 save('missing_master.xlsx', workbook({ ...base, omit: ['Master'] }));
