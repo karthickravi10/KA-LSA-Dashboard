@@ -95,6 +95,26 @@ Neither changes a classification rule or a calculation; both make the merged rec
   The *Cleaned Master* column "Reported inclination (habitation level)" replaces the four estimated-percentage columns.
 * Older saved datasets are re-classified when loaded (`enrichPolitics`), so no database change is needed. One spelling variant of Congress (ಕಂಗ್ರೆಸ್/ಕಂಗ್ರೇಸ್) was added to the party keywords.
 
+## One concluded inclination per habitation, hotspot columns, CPS icons and highlights
+* **No "Multiple" at habitation level.** Each habitation is concluded as BJP, INC or JD(S) from all four forms. Points (configurable in `W` in `processing.js`):
+  current political scenario and standing 3, local body scenario 2, party position 3 for 1st and 1 for 2nd, each caste leaning to one party 1, each influential
+  person or hotspot entry naming one party 0.5. A tie goes to the party ahead in CPS, then Political Parties, Caste, Hotspot; if still level, to the party whose
+  castes hold the larger share of the habitation (caste % as written). "Unclear" only when no form names a party or the tie cannot be broken. These weights and the
+  tie-break order are a judgment call; change `W` / `FORMS` if the team prefers others.
+* **Confidence** (High: three or more forms agree and no tie; Medium: two; Low: one form or a tie) is shown beside every conclusion, with a "Close calls only"
+  filter, and the drawer lists every point behind the conclusion.
+* **Caste leaning** uses the caste's own answer plus the "Influential castes" columns under each party. A "Multiple" caste answer shows the party names
+  (e.g. Multiple: BJP + INC) and is settled only if the influential-castes column names exactly one of them. The original answer is never overwritten; a
+  disagreement is flagged.
+* **Local body scenario and current political scenario / standing** are highlighted for every habitation: a panel with a row per habitation (CPS tab, and the
+  Political Parties tab), a block at the top of each habitation record, and highlighted lines in "Issues as reported".
+* **Hotspot & Influencer Details:** icons on every item and one column per category (Temples, Festivals, Apolitical individuals, Media persons, Social media,
+  NGOs, Caste associations, Labour unions, RWA), sticky habitation column, long cells expandable.
+* **CPS & Admin Issues:** an icon for each issue theme (roads, water, drainage, power, health, schools, farming, jobs, housing, transport, welfare).
+* **Cleaned Excel:** columns for concluded inclination, confidence, points per party, and the party read from the local body and political-standing answers.
+* New insights: concluded inclination, a constituency that differs from the overall picture, close calls, and habitations where local body and political
+  standing name different parties.
+
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).
 * `phone-invalid` and similar counters count one per Master row, so a habitation submitted twice with the same bad number counts twice in "fixes applied" (the row-level notes are correct).

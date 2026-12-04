@@ -61,7 +61,7 @@ t('Kannada party words', () => { assert.deepEqual(rec('Hosahalli', 1).castes.map
 t('"more BJP, less INC" -> BJP', () => assert.equal(rec('Kudachi').castes[0].lean, 'BJP'));
 t('"ಜೆಡಿಎಸ್/ಬಿಜೆಪಿ 50-50" -> split between those two parties', () => { const c = rec('Chikkapura').castes[2]; assert.equal(c.lean, 'SPLIT'); assert.deepEqual(c.partiesMentioned.sort(), ['BJP', 'JDS']); });
 t('no invented percentages: the old population-weighted estimate is gone', () => { assert.ok(d.records.every((r) => r.leanShare === undefined && r.leanTop === undefined)); });
-t('habitation-level reported inclination', () => { assert.equal(rec('Hosahalli', 1).polCat, 'MULTI'); assert.equal(rec('Kudachi').polCat, 'INC'); assert.equal(rec('ಹೊಸಹಳ್ಳಿ', 3).polCat, 'NONE'); });
+t('habitation-level reported inclination', () => { assert.equal(rec('Hosahalli', 1).polCat, 'BJP'); assert.equal(rec('Kudachi').polCat, 'INC'); assert.equal(rec('ಹೊಸಹಳ್ಳಿ', 3).polCat, 'UNCLEAR'); assert.equal(rec('ಹೊಸಹಳ್ಳಿ', 3).conc.conf, 'none'); });
 
 console.log('placeholders, phones, themes');
 t('placeholders ("Na", "ಇಲ್ಲ") cleared, real Kannada text kept', () => { const p = rec('Chikkapura').parties; assert.equal(p.bjpPos, ''); assert.equal(p.bjpRem, ''); assert.equal(rec('Hosahalli', 1).parties.bjpPos, 'ಬಲವಾಗಿದೆ'); assert.ok(d.fixes['placeholder-cleared'] >= 4); });
@@ -187,8 +187,8 @@ t('conflicting responses across habitations', () => { assert.ok(grp('conflict', 
 t('unclear, split, missing flags list the original response', () => { assert.equal(rows('unclear').length, pa.totals.unclear); assert.equal(rows('split').length, C('Muslim').MULTI + C('Kuruba / Halumata').MULTI); assert.equal(rows('missing').length, 1); assert.equal(rows('missing')[0].hab, 'P4'); assert.ok(rows('unclear').every((r) => r.text && r.action && r.ac && r.hab && r.caste)); });
 t('review flag: decided from wording or percentages', () => { const hows = rows('review').map((r) => r.how).sort(); assert.ok(hows.includes('equal') && hows.includes('numeric')); assert.ok(rows('review').every((r) => r.note)); });
 t('mismatch flag: negation, and a stated 25% called BJP', () => { const m = rows('mismatch'); assert.ok(m.some((r) => r.hab === 'P2' && r.caste === 'Kuruba / Halumata')); assert.ok(m.some((r) => r.hab === 'Q3' && r.caste === 'Kuruba / Halumata')); assert.ok(m.some((r) => r.hab === 'P1' && r.caste === 'Kuruba / Halumata')); });
-t('habitation level: a tie or mixed answers = Multiple, not a party', () => { assert.equal(pd.records.find((r) => r.hab === 'P3').polCat, 'MULTI'); assert.equal(pd.records.find((r) => r.hab === 'P7').polCat, 'BJP'); assert.equal(pd.records.find((r) => r.hab === 'Q4').polCat, 'NONE'); });
-t('habitation distribution: records used exclude habitations with no inclination, Multiple and Unclear kept apart', () => { const h = pa.hab; assert.equal(h.recs, 11); assert.equal(h.NONE, 1); assert.equal(h.used, 10); assert.equal(h.BJP + h.INC + h.JDS + h.MULTI + h.UNCLEAR, 10); });
+t('habitation level is never Multiple: a party, or Unclear when exactly level / no evidence', () => { assert.ok(pd.records.every((r) => ['BJP', 'INC', 'JDS', 'UNCLEAR'].includes(r.polCat))); assert.equal(pd.records.find((r) => r.hab === 'P3').polCat, 'UNCLEAR'); assert.equal(pd.records.find((r) => r.hab === 'P2').polCat, 'BJP'); assert.equal(pd.records.find((r) => r.hab === 'P7').polCat, 'BJP'); assert.equal(pd.records.find((r) => r.hab === 'Q4').polCat, 'UNCLEAR'); });
+t('habitation distribution: every habitation counted once, four categories, confidence adds up', () => { const h = pa.hab; assert.equal(h.recs, 11); assert.equal(h.BJP + h.INC + h.JDS + h.UNCLEAR, 11); assert.equal(h.MULTI, undefined); assert.equal(h.high + h.medium + h.low, h.BJP + h.INC + h.JDS); });
 t('AC filter: the same classes, recomputed for one constituency', () => { const b = LSA.politicalAnalysis(pd.records.filter((r) => r.acNo === 2)); assert.equal(b.hab.recs, 4); assert.equal(b.castes.find((c) => c.name === 'Kuruba / Halumata').habs, 3); assert.equal(b.entries.filter((e) => e.acNo !== 2).length, 0); });
 t('Politics and Data Quality use the same class for every answer', () => { const again = LSA.politicalAnalysis(JSON.parse(JSON.stringify(pd)).records); assert.deepEqual(again.entries.map((e) => e.cls), pa.entries.map((e) => e.cls)); assert.deepEqual(again.counts, pa.counts); });
 t('saved datasets from before this change are classified on load', () => { const old = JSON.parse(JSON.stringify(pd)); old.records.forEach((r) => { delete r.polCat; r.castes.forEach((c) => { delete c.cls; delete c.how; }); }); LSA.enrichPolitics(old); assert.deepEqual(old.records.map((r) => r.polCat), pd.records.map((r) => r.polCat)); });
@@ -198,7 +198,71 @@ t('exports: caste summary and flag sheets keep the original text and have blank 
   assert.deepEqual(flags[0].slice(0, 8), ['Issue category', 'Affected records', 'AC No', 'AC Name', 'Habitation', 'Caste', 'Original response', 'Automated classification']);
   assert.ok(flags.flat().includes('ಬಿಜೆಪಿ ಆದರೆ ಯಾವುದೇ ಪಕ್ಷದ ಜೊತೆ ಗುರುತಿಸಿಕೊಂಡಿಲ್ಲ'));
   const head = XLSX.utils.sheet_to_json(wbx.Sheets['Cleaned Master'], { header: 1 })[0];
-  assert.ok(!head.includes('Estimated BJP %') && head.includes('Reported inclination (habitation level)'));
+  assert.ok(!head.includes('Estimated BJP %') && head.includes('Concluded inclination (all four forms)') && head.includes('Confidence'));
+});
+
+console.log('conclusion from all four forms and influential castes');
+const fake = (o) => ({ id: 'x', acNo: 1, ac: 'A', hab: 'H', castes: [], infl: [], hot: {}, parties: {}, cps: {}, ...o });
+const conclude = (o) => { const r = fake(o); return LSA.concludeHab(r, LSA.entriesOf(r)); };
+const withEnrich = (o) => { const r = fake(o); LSA.enrichPolitics({ records: [r] }); return r; };
+t('all four forms pointing to one party gives that party with high confidence', () => {
+  const r = withEnrich({ cps: { polScenario: 'BJP', localBody: 'BJP' }, parties: { bjpPos: '1st position', incPos: '2nd position' }, castes: [{ name: 'Lingayat', slot: 1, pct: 40, leanText: 'BJP' }], infl: [{ who: 'BJP', slot: 1, caste: 'Lingayat', phones: [], badPhones: [] }] });
+  assert.equal(r.polCat, 'BJP'); assert.equal(r.conc.conf, 'high'); assert.equal(r.conc.agree, 4); assert.ok(r.conc.ev.length >= 5);
+});
+t('the political scenario and local body outweigh a caste answer', () => {
+  const r = withEnrich({ cps: { polScenario: 'ಕಾಂಗ್ರೆಸ್', localBody: 'Congress' }, castes: [{ name: 'Lingayat', slot: 1, pct: 40, leanText: 'BJP' }] });
+  assert.equal(r.polCat, 'INC'); assert.equal(r.conc.lbParty, 'INC'); assert.equal(r.conc.psParty, 'INC'); assert.equal(r.conc.total.INC, 5); assert.equal(r.conc.total.BJP, 1);
+});
+t('a tie is settled by the more important form (CPS before castes)', () => {
+  const r = withEnrich({ cps: { localBody: 'BJP' }, castes: [{ name: 'Lingayat', slot: 1, pct: 40, leanText: 'INC' }, { name: 'Vokkaliga', slot: 2, pct: 30, leanText: 'INC' }] });
+  assert.equal(r.conc.total.BJP, 2); assert.equal(r.conc.total.INC, 2); assert.equal(r.conc.tie, true); assert.equal(r.polCat, 'BJP'); assert.equal(r.conc.conf, 'low');
+});
+t('a tie left level by every form is settled by the larger caste share', () => {
+  const r = withEnrich({ castes: [{ name: 'Lingayat', slot: 1, pct: 50, leanText: 'BJP' }, { name: 'Vokkaliga', slot: 2, pct: 20, leanText: 'JD(S)' }] });
+  assert.equal(r.polCat, 'BJP'); assert.equal(r.conc.tieBy, 'caste share');
+  const r2 = withEnrich({ castes: [{ name: 'Lingayat', slot: 1, pct: 20, leanText: 'BJP' }, { name: 'Vokkaliga', slot: 2, pct: 20, leanText: 'JD(S)' }] });
+  assert.equal(r2.polCat, 'UNCLEAR');
+});
+t('no evidence in any form is Unclear with no confidence; one party in one form is low', () => {
+  assert.equal(withEnrich({}).polCat, 'UNCLEAR'); assert.equal(withEnrich({}).conc.conf, 'none');
+  assert.equal(withEnrich({ cps: { polScenario: 'BJP' } }).conc.conf, 'low');
+});
+t('three forms agreeing without a tie is high, two is medium', () => {
+  assert.equal(withEnrich({ cps: { polScenario: 'BJP' }, parties: { bjpPos: '1st' }, castes: [{ name: 'Lingayat', slot: 1, pct: 40, leanText: 'BJP' }] }).conc.conf, 'high');
+  assert.equal(withEnrich({ cps: { polScenario: 'BJP' }, parties: { bjpPos: '1st' } }).conc.conf, 'medium');
+});
+t('Multiple at caste level keeps the party names', () => {
+  const r = withEnrich({ castes: [{ name: 'Muslim', slot: 1, pct: 30, leanText: 'BJP and INC both' }] });
+  assert.equal(r.castes[0].cls, 'MULTI'); assert.deepEqual(r.castes[0].parties.slice().sort(), ['BJP', 'INC']);
+  assert.equal(LSA.clsText('MULTI', r.castes[0].parties), 'Multiple parties (BJP + INC)');
+  assert.equal(chk(d, 'Chikkapura', 'ST - Nayaka').parties.slice().sort().join(), 'BJP,JDS');
+});
+function chk(data, hab, caste) { return data.records.find((r) => r.hab === hab).castes.find((c) => c.name === caste); }
+t('influential castes under a party settle a caste whose answer names several parties', () => {
+  const r = withEnrich({ parties: { incCastes: 'Muslim' }, castes: [{ name: 'Muslim', slot: 1, pct: 30, leanText: 'BJP and INC both' }] });
+  assert.equal(r.castes[0].cls, 'INC'); assert.match(r.castes[0].src, /influential/); assert.equal(r.castes[0].how, 'resolved');
+});
+t('influential castes give a leaning to a caste with no usable answer; the original answer is kept', () => {
+  const r = withEnrich({ parties: { jdsCastes: 'Vokkaliga' }, castes: [{ name: 'Vokkaliga', slot: 1, pct: 30, leanText: '' }] });
+  assert.equal(r.castes[0].cls, 'JDS'); assert.equal(r.castes[0].ans, 'MISSING'); assert.equal(r.castes[0].src, 'influential-castes column only');
+  assert.equal(r.castes[0].leanText, '');
+});
+t('a caste answer that disagrees with the influential-castes column is flagged, not overwritten', () => {
+  const r = withEnrich({ parties: { incCastes: 'Lingayat' }, castes: [{ name: 'Lingayat', slot: 1, pct: 40, leanText: 'BJP' }] });
+  assert.equal(r.castes[0].cls, 'BJP'); assert.match(r.castes[0].why, /influential castes of INC/);
+});
+t('Kannada party names and ordinals are understood (ಕಾಂಗ್ರೆಸ್, 2nd)', () => {
+  assert.equal(LSA.classifyInclination('ಕಾಂಗ್ರೆಸ್').cls, 'INC');
+  const c = conclude({ parties: { jdsPos: '2nd position' } }); assert.equal(c.total.JDS, 1);
+});
+t('enrichPolitics is idempotent and ignores stale saved fields', () => {
+  const r = withEnrich({ cps: { polScenario: 'BJP' }, castes: [{ name: 'Lingayat', slot: 1, pct: 40, leanText: 'BJP' }] }); const a = JSON.stringify(r.conc);
+  r.polCat = 'INC'; LSA.enrichPolitics({ records: [r] }); assert.equal(JSON.stringify(r.conc), a); assert.equal(r.polCat, 'BJP');
+});
+t('export carries the conclusion, confidence, points and the local body / standing party', () => {
+  const wbx = LSA.buildExport(XLSX, JSON.parse(JSON.stringify(pd))); const rows = XLSX.utils.sheet_to_json(wbx.Sheets['Cleaned Master']);
+  const p2 = rows.find((r) => r['Habitation'] === 'P2'); assert.equal(p2['Concluded inclination (all four forms)'], 'BJP'); assert.ok(['High', 'Medium', 'Low', 'high', 'medium', 'low'].includes(p2['Confidence']));
+  assert.ok('Local body leans' in p2 && 'Political standing leans' in p2 && 'BJP points' in p2);
 });
 console.log('manual review through the workbook (Political Review sheet)');
 const rd = LSA.cleanWorkbook(XLSX, load('politics_review.xlsx'), { fileName: 'politics_review.xlsx', now: Date.UTC(2026, 11, 4) });

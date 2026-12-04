@@ -148,9 +148,9 @@ To see who has what: `select email, role from public.profiles order by role, ema
 ## 8. Tests
 | Suite | Command | What it covers |
 |---|---|---|
-| Data pipeline (88 checks) | `npm test` | sheet detection, validation messages, Kannada text, dates, duplicate merge, spelling match, coverage across the four forms, AC totals, percentages, caste names, party lean, phones, themes, JSON round trip, cleaned-Excel export; run under several time zones |
+| Data pipeline (101 checks) | `npm test` | sheet detection, validation messages, Kannada text, dates, duplicate merge, spelling match, coverage across the four forms, AC totals, percentages, caste names, party lean, phones, themes, JSON round trip, cleaned-Excel export; run under several time zones |
 | Database (55 checks) | `tests/sql/reset-db.sh` then `tests/sql/rls_test.sh` (needs a local Postgres) | roles, Row Level Security for anon / pending / viewer / admin, publish and rollback behaviour, retention, stale-upload cleanup, storage bucket policy |
-| End to end (40 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all the tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
+| End to end (52 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all the tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
 
 `tests/make-fixtures.mjs` builds the synthetic workbooks used by the tests (messy on purpose: Kannada and English, fractions,
 dates in percentage cells, duplicate rows, misspelt habitations, bad phone numbers, missing sheets, wrong workbook).

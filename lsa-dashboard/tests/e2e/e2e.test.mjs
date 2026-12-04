@@ -133,15 +133,18 @@ await ck('Habitations: 5 rows, Kannada renders, filters work, detail drawer open
   await admin.click('tbody tr.click'); await waitFor(admin, () => document.querySelector('.drawer'));
   has(await T(admin, '.drawer'), /ಹೊಸಹಳ್ಳಿ/); await admin.click('.drawer [data-close]'); await admin.$eval('#q', (e) => (e.value = '')); await admin.type('#q', 'Hosahalli');
   await admin.click('tbody tr.click'); await waitFor(admin, () => document.querySelector('.drawer'));
-  const dr = await T(admin, '.drawer'); has(dr, /ರಸ್ತೆ ಮತ್ತು ಕುಡಿಯುವ ನೀರಿನ ಸಮಸ್ಯೆ/); has(dr, /Lingayat/); has(dr, /Reported inclination\s*Multiple/); has(dr, /not a vote share/); has(dr, /Roads/);
+  const dr = await T(admin, '.drawer'); has(dr, /ರಸ್ತೆ ಮತ್ತು ಕುಡಿಯುವ ನೀರಿನ ಸಮಸ್ಯೆ/); has(dr, /Lingayat/); has(dr, /Concluded inclination\s*BJP/); has(dr, /How the inclination was concluded/i); has(dr, /Local body and political standing/i); has(dr, /not a vote share/i); has(dr, /Roads/);
   await admin.click('.drawer [data-close]');
 });
 await ck('Political Parties: lean counts, constituency estimate, positions, table', async () => {
-  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /BJP-dominant/);
-  const m = await T(admin, '#main'); has(m, /Political Parties/); has(m, /BJP-dominant\s*1/); has(m, /INC-dominant\s*2/); has(m, /Multiple parties \/ split\s*1/); has(m, /Unclear\s*1/); has(m, /Position recorded for each party/);
-  has(m, /Estimated lean by constituency/); has(m, /Survey-based estimate/); has(m, /4 habitation records used/); has(m, /1 with no inclination recorded/); has(m, /How each caste group leans/); has(m, /habitations? covered/); not(m, /BJP-leaning|Too close to call/);
-  eq(await admin.$$eval('tbody tr.click', (r) => r.length), 5);
-  await admin.type('#ppq', 'Chikka'); eq(await admin.$$eval('tbody tr.click', (r) => r.length), 1);
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Concluded inclination by constituency/);
+  const m = await T(admin, '#main'); has(m, /Political Parties/); has(m, /BJP\s*2\s*of 5 habitations/); has(m, /INC\s*2\s*of 5 habitations/); has(m, /JD\(S\)\s*0\s*of 5/); has(m, /Unclear[^\n]*\n\s*1\s*\n?\s*of 5/); has(m, /Close calls/); has(m, /Position recorded for each party/);
+  has(m, /Local body and political standing in every habitation/); has(m, /Current scenario of the local body/); has(m, /Current political scenario and standing/); has(m, /What each form says/);
+  has(m, /Survey-based conclusion/); has(m, /How each caste group leans/); has(m, /habitations? covered/); not(m, /BJP-leaning|Too close to call|Estimated lean by constituency/);
+  eq(await admin.$$eval('.scn-t tbody tr', (r) => r.length), 5, 'scenario rows for every habitation');
+  eq(await admin.$$eval('.tbl:not(.scn-t) tbody tr.click', (r) => r.length), 5);
+  await admin.type('#ppq', 'Chikka'); eq(await admin.$$eval('.tbl:not(.scn-t) tbody tr.click', (r) => r.length), 1);
+  await admin.type('#lpq', 'zzzz-no-match'); eq(await admin.$$eval('.scn-t tbody tr.click', (r) => r.length), 0); await admin.$eval('#lpq', (e) => (e.value = '')); await admin.type('#lpq', 'x'); await admin.$eval('#lpq', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
 });
 await ck('Caste Demographics: lean by caste, mix by constituency, table and filters', async () => {
   await admin.click('button.tab[data-tab=caste]'); await waitMain(admin, /Caste mix by constituency/);
@@ -155,12 +158,22 @@ await ck('Hotspots & Influencers: coverage, table, contacts', async () => {
   await admin.click('button.tab[data-tab=hot]'); await waitMain(admin, /What was recorded/);
   const m = await T(admin, '#main'); has(m, /Hotspot & Influencer Details/); has(m, /Temples, deities, mathas/); has(m, /Contact entries/);
   has(m, /ಆಂಜನೇಯ ದೇವಸ್ಥಾನ/);
+  const heads = await admin.$$eval('.hot-t thead th.hth', (e) => e.map((x) => x.innerText.replace(/\s+/g, ' ').trim().replace(/ \d+$/, '')));
+  eq(heads.join('|').toLowerCase(), 'Temples|Festivals|Apolitical individuals|Media persons|Social media|NGOs|Caste associations|Labour unions|RWA'.toLowerCase(), 'one column per category');
+  eq(await admin.$$eval('.hot-t thead th.hth svg.ico', (e) => e.length), 9, 'an icon on every column'); eq(await admin.$$eval('#main .row.go svg.ico', (e) => e.length) >= 9, true, 'icons on the coverage bars');
+  eq(await admin.$$eval('.hot-t tbody tr.click', (r) => r.length), 5); eq(await admin.$$eval('.hot-t tbody tr.click:first-child td', (r) => r.length), 10);
+  has(await admin.$eval('.hot-t tbody', (e) => e.innerText), /ಆಂಜನೇಯ ದೇವಸ್ಥಾನ/);
 });
+if (process.env.SHOTS) { await admin.setViewport({ width: 1400, height: 1000 }); await new Promise((r) => setTimeout(r, 1300)); await admin.screenshot({ path: '/tmp/shot_hot.png', fullPage: true }); }
 await ck('CPS & Admin Issues: themes and Kannada issue text', async () => {
   await admin.click('button.tab[data-tab=cps]'); await waitMain(admin, /What villages report/);
   const m = await T(admin, '#main'); has(m, /Roads/); has(m, /Drinking water/); has(m, /ಶಾಲೆ ಮತ್ತು ಆಸ್ಪತ್ರೆ ಬೇಕು/);
+  has(m, /Local body and political standing in every habitation/); eq(await admin.$$eval('.scn-t tbody tr', (r) => r.length), 5, 'a row for every habitation');
+  eq(await admin.$$eval('.scn-t td.scn.lb', (r) => r.length), 5); eq(await admin.$$eval('.scn-t td.scn.ps', (r) => r.length), 5);
+  eq(await admin.$$eval('.row.go svg.ico', (e) => e.length) >= 5, true, 'issue themes have icons'); eq(await admin.$$eval('#main .chip.th svg.ico', (e) => e.length) >= 3, true, 'theme chips have icons');
   await admin.select('#ith', 'Health'); eq(await admin.$$eval('#main .row.click', (r) => r.length), 1);
 });
+if (process.env.SHOTS) { await admin.setViewport({ width: 1400, height: 1000 }); await new Promise((r) => setTimeout(r, 1300)); await admin.screenshot({ path: '/tmp/shot_cps.png', fullPage: true }); }
 await ck('Contacts (inside Hotspots & Influencers): valid mobile shown, unusable number flagged', async () => {
   await admin.click('button.tab[data-tab=hot]'); await waitMain(admin, /Contact entries/);
   const m = await T(admin, '#main'); has(m, /9876543210/); has(m, /9845012345/); has(m, /1234567/); has(m, /ರಾಮಣ್ಣ/);
@@ -301,18 +314,18 @@ await ck('political workbook uploads (with a Political Review sheet)', async () 
 const pdx = LSAP.cleanWorkbook(XLSX, XLSX.read(readFileSync(FX('politics_review.xlsx')), { type: 'buffer', cellDates: true }), { now: Date.UTC(2026, 11, 4) });
 const pax = LSAP.politicalAnalysis(pdx.records);
 await ck('Politics: constituency chart counts habitation records, keeps Multiple and Unclear apart, labelled survey-based', async () => {
-  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Estimated lean by constituency/);
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Concluded inclination by constituency/);
   const m = await T(admin, '#main');
-  has(m, /Survey-based estimate/); has(m, /10 habitation records used/); has(m, /1 with no inclination recorded/);
-  has(m, /Alpha[\s\S]*7 records used/); has(m, /Beta[\s\S]*3 records used\s*·\s*1 blank/);
-  eq(await admin.$$eval('.stack i', (e) => e.some((x) => /^Multiple parties \/ split: \d+ of/.test(x.dataset.tip))), true, 'multiple segment');
-  eq(await admin.$$eval('.stack i', (e) => e.some((x) => /^Unclear: \d+ of/.test(x.dataset.tip))), true, 'unclear segment');
+  has(m, /Survey-based conclusion/); has(m, /11 habitations/); has(m, /Alpha[\s\S]*7 habitations/); has(m, /Beta[\s\S]*4 habitations/);
+  has(m, new RegExp(`BJP ${pax.hab.BJP}`)); has(m, new RegExp(`Unclear \\(no party, or exact tie\\) ${pax.hab.UNCLEAR}`));
+  eq(await admin.$$eval('#main .card', (cs) => /Multiple parties/.test(cs.find((c) => /Concluded inclination by constituency/.test(c.innerText)).innerText)), false, 'no Multiple at habitation level');
+  eq(await admin.$$eval('.stack i', (e) => e.some((x) => /^Unclear/.test(x.dataset.tip))), true, 'unclear segment');
 });
 await ck('Politics: each caste shows habitations covered, valid/unclear/conflicting/missing, small sample and the single-party qualification', async () => {
   const m = await T(admin, '#main');
   has(m, /Lingayat\s*8 habitations covered/); has(m, /BJP 7 · 1 conflicting/);
   has(m, /All 7 available answers name BJP\. This is the reported inclination in the surveyed records, not the preference of the whole caste/);
-  has(m, /Muslim\s*7 habitations covered[\s\S]*BJP 2 · INC 2 · Multiple 1 · Unclear 1 · 1 missing/);
+  has(m, /Muslim\s*7 habitations covered[\s\S]*BJP 2 · INC 2 · Multiple 1 \(BJP \+ INC 1\) · Unclear 1 · 1 missing/);
   has(m, /Jain\s*1 habitation covered\s*Small sample/);
   const card = await admin.$$eval('#main .card', (cs) => cs.find((c) => /How each caste group leans/.test(c.innerText)).innerText);
   not(card, /unanimous|100%/);
@@ -321,12 +334,12 @@ await ck('Politics: each caste shows habitations covered, valid/unclear/conflict
 if (process.env.SHOTS) { await admin.setViewport({ width: 1400, height: 1000 }); await new Promise((r) => setTimeout(r, 1200)); await admin.screenshot({ path: '/tmp/shot_parties.png', fullPage: true }); }
 await ck('Politics: methodology is explained and says nothing is rebalanced; stated percentages counted', async () => {
   const t = await admin.$eval('details.method', (e) => e.textContent);
-  has(t, /Unit of observation/); has(t, /Nothing is rebalanced/); has(t, /not a number of voters/); has(t, new RegExp(pax.totals.numeric + ' answers do'));
-  has(t, new RegExp(pax.totals.entries + ' caste answers from 11 habitation records'));
+  has(t, /One party per habitation/); has(t, /never left as "multiple"/); has(t, /Influential castes/); has(t, /Ties\./); has(t, /Confidence\./); has(t, new RegExp(pax.totals.numeric + ' answers do'));
+  has(t, new RegExp('11 habitations, ' + pax.totals.entries + ' caste answers'));
 });
 await ck('Politics: constituency filter keeps working and re-counts', async () => {
-  await admin.select('#gac', '2'); await waitMain(admin, /3 records used/);
-  const m = await T(admin, '#main'); has(m, /Lingayat\s*1 habitation covered/); not(m, /Lingayat\s*8 habitations/);
+  await admin.select('#gac', '2'); await waitMain(admin, /Lingayat\s*1 habitation covered/);
+  const m = await T(admin, '#main'); not(m, /Lingayat\s*8 habitations/);
   await admin.click('[data-act=clearg]'); await waitFor(admin, () => document.querySelector('#gac').value === '');
 });
 await ck('Data quality: the political section lists all nine checks with counts', async () => {
@@ -337,11 +350,11 @@ await ck('Data quality: the political section lists all nine checks with counts'
   has(m, new RegExp(`${pax.totals.entries} caste answers from 11 habitation records · ${pax.totals.valid} valid .*· ${pax.totals.unclear} unclear · ${pax.totals.conflict} conflicting · ${pax.totals.missing} missing · 1 reviewed manually`));
   has(await T(admin, '#dq'), /political answers to check/);
 });
-if (process.env.SHOTS) { await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Political Data Validation/); await new Promise((r) => setTimeout(r, 1200)); await admin.screenshot({ path: '/tmp/shot_quality.png', fullPage: true }); await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Estimated lean by constituency/); }
+if (process.env.SHOTS) { await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Political Data Validation/); await new Promise((r) => setTimeout(r, 1200)); await admin.screenshot({ path: '/tmp/shot_quality.png', fullPage: true }); await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Concluded inclination by constituency/); }
 await ck('Data quality: same classes as the Politics tab (totals match)', async () => {
   const q = await T(admin, '#polval'); const n = +q.match(/(\d+) caste answers from/)[1];
-  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Estimated lean by constituency/);
-  const t = await admin.$eval('details.method', (e) => e.textContent); eq(+t.match(/(\d+) caste answers from/)[1], n, 'answers counted');
+  await admin.click('button.tab[data-tab=parties]'); await waitMain(admin, /Concluded inclination by constituency/);
+  const t = await admin.$eval('details.method summary', (e) => e.textContent); eq(+t.match(/(\d+) caste answers/)[1], n, 'answers counted');
   await admin.click('button.tab[data-tab=quality]'); await waitMain(admin, /Political Data Validation/);
 });
 await ck('Data quality: answer-level flags show every required field and the original Kannada', async () => {

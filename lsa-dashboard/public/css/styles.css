@@ -295,3 +295,45 @@ tbody tr.sel td{background:var(--wash)}
 .kpis.k5{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media(max-width:1100px){.kpis.k5{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:600px){.kpis.k5{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---- concluded inclination, scenario highlights, icons ---- */
+.ico{width:1.15em;height:1.15em;vertical-align:-.2em;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none;margin-right:4px}
+.kpi .l .ico{color:var(--issue)}
+.conf{display:inline-flex;gap:2px;margin-left:6px;vertical-align:middle}
+.conf i{width:5px;height:11px;border-radius:2px;background:var(--grid)}
+.conf.high i{background:var(--good)}
+.conf.medium i:nth-child(-n+2){background:var(--prog)}
+.conf.low i:first-child{background:var(--warn)}
+.chip.th{display:inline-flex;align-items:center;gap:2px}
+.chip.th .ico{margin-right:2px;width:1em;height:1em}
+.card.hilite,.sec.hilite{border:1.5px solid color-mix(in srgb,var(--accent,#5b8def) 45%,var(--border));background:color-mix(in srgb,var(--accent,#5b8def) 5%,var(--surface))}
+.scn-sum{margin:10px 0}
+.scn-sum .t{display:flex;align-items:center;gap:4px;margin-bottom:4px}
+.scn-t td.scn{vertical-align:top;min-width:260px}
+.scn-t td.scn .who{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.scn-t td.scn.lb{border-left:3px solid var(--accent,#5b8def)}
+.scn-t td.scn.ps{border-left:3px solid var(--issue)}
+.scn-t td.scn .q{white-space:normal;max-height:7.5em;overflow:auto}
+.scn-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.scn-box{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.scn-box .t{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+.q.hl{border-left:3px solid var(--accent,#5b8def);padding-left:8px;margin-top:4px}
+.q.hl.ps{border-left-color:var(--issue)}
+ul.ev{margin:6px 0 0;padding-left:0;list-style:none;display:grid;gap:3px}
+ul.ev li{font-size:13px}
+/* hotspot matrix */
+.hot-t{overflow:auto;max-height:78vh}
+.hot-t table{border-collapse:separate;border-spacing:0}
+.hot-t th.hth{vertical-align:bottom;text-align:center;min-width:150px;white-space:normal;position:sticky;top:0;background:var(--surface);z-index:2}
+.hot-t th.hth .ico{display:block;margin:0 auto 2px;width:22px;height:22px;color:var(--issue)}
+.hot-t th.hth small{display:block;font-weight:500;color:var(--muted)}
+.hot-t th.hth.on{box-shadow:inset 0 -3px 0 var(--issue)}
+.hot-t th.hh,.hot-t td.hh{position:sticky;left:0;background:var(--surface);z-index:3;min-width:170px;box-shadow:1px 0 0 var(--border)}
+.hot-t thead th.hh{z-index:4;top:0}
+.hot-t td.hc{vertical-align:top;font-size:13px;border-left:1px solid var(--border)}
+.hot-t td.hc.nil{color:var(--muted);text-align:center}
+.hot-t td.hc ul{margin:0;padding-left:16px}
+.hot-t td.hc details summary{cursor:pointer;color:var(--seq);font-size:12px}
+@media (max-width:760px){.scn-t td.scn{min-width:200px}}
+.scn-t{max-height:520px;overflow:auto}
+.scn-t thead th{position:sticky;top:0;background:var(--surface);z-index:1}

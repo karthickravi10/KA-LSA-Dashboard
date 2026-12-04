@@ -136,8 +136,39 @@
     return res;
   }
   const leanOf = (cls) => (cls === 'MULTI' ? 'SPLIT' : cls === 'BJP' || cls === 'INC' || cls === 'JDS' ? cls : '');
+  const clsText = (cls, parties) => (cls === 'MULTI' ? 'Multiple parties' + (parties && parties.length ? ' (' + parties.map((p) => PARTY_LBL[p]).join(' + ') + ')' : '') : CLS_LABEL[cls] || cls);
   const CLS_LABEL = { BJP: 'BJP-dominant', INC: 'INC-dominant', JDS: 'JD(S)-dominant', MULTI: 'Multiple parties / split', UNCLEAR: 'Unclear', CONFLICT: 'Conflicting', MISSING: 'Missing', NONE: 'No inclination recorded' };
   const VALID = ['BJP', 'INC', 'JDS', 'MULTI'];
+
+  // ---- caste leaning: the caste's own answer + the "Influential Castes ... from <party>" columns of the Political Parties form ----
+  let ICXC = null;
+  const icx = () => ICXC || (ICXC = CASTE_MAP.map(([rx, n]) => [new RegExp(rx.source, 'i'), n]).concat([
+    [/ಮುಸಲ್ಮಾನ/, 'Muslim'], [/ಅಡಗೈ|ಎಡಗೈ/, 'SC - Left'], [/ಎಸ್ ?ಟಿ(?![ಾ-ೌ])/, 'ST - Nayaka'],
+    [/ದಲಿತ|ಎಸ್ ?ಸಿ(?![ಾ-ೌ])|\bsc\b|scheduled caste/i, 'SC*'],
+  ]));
+  const castesMentioned = (t) => { const out = new Set(); const s = clean(t); if (s && !isPlaceholder(s)) icx().forEach(([rx, n]) => { if (rx.test(s)) out.add(n); }); return out; };
+  const PCOL = { BJP: 'bjpCastes', INC: 'incCastes', JDS: 'jdsCastes' };
+  function influentialCastes(r) {
+    const o = {}; ['BJP', 'INC', 'JDS'].forEach((k) => { o[k] = castesMentioned((r.parties || {})[PCOL[k]]); }); return o;
+  }
+  const listedUnder = (inf, name) => ['BJP', 'INC', 'JDS'].filter((k) => inf[k].has(name) || (/^SC\b/.test(name) && inf[k].has('SC*')));
+  // Final leaning of one caste in one habitation. `ans` is what its own answer says (kept untouched); the influential-castes columns can settle a
+  // multiple-party or empty answer, and a disagreement is reported rather than overwritten.
+  function resolveCaste(c, inf) {
+    const by = listedUnder(inf, c.name || ''), ap = c.ansParties || [];
+    c.infBy = by; c.parties = ap.slice();
+    if (c.ans === 'BJP' || c.ans === 'INC' || c.ans === 'JDS') {
+      c.cls = c.ans; c.src = by.includes(c.ans) ? 'answer + influential castes' : 'answer';
+      if (by.length && !by.includes(c.ans)) c.why = c.why || 'Its own answer says ' + PARTY_LBL[c.ans] + ' but the caste is listed under the influential castes of ' + by.map((x) => PARTY_LBL[x]).join(' and ') + '.';
+      c.parties = [c.ans];
+    } else if (c.ans === 'MULTI') {
+      const both = by.filter((x) => ap.includes(x) || !ap.length);
+      if (both.length === 1) { c.cls = both[0]; c.how = 'resolved'; c.src = 'answer names several parties; settled by the influential-castes column'; c.parties = [both[0]]; }
+      else { c.cls = 'MULTI'; c.src = 'answer'; if (both.length > 1) c.parties = both; }
+    } else if (by.length === 1) { c.cls = by[0]; c.how = 'influential'; c.src = 'influential-castes column only'; c.parties = [by[0]]; }
+    else if (by.length > 1) { c.cls = 'MULTI'; c.how = 'influential'; c.src = 'influential-castes columns'; c.parties = by.slice(); }
+    else { c.cls = c.ans; c.src = 'answer'; }
+  }
 
   // One observation = one caste in one habitation (a habitation is merged to a single record first, so a duplicate submission is never counted twice;
   // two slots in the same habitation that map to the same caste are also merged here).
@@ -150,27 +181,75 @@
       const cls = valid.length > 1 ? 'CONFLICT' : valid.length === 1 ? valid[0] : cl.includes('UNCLEAR') ? 'UNCLEAR' : 'MISSING';
       const used = items.find((i) => i.cls === cls) || items[0];
       out.push({ rec: r, recId: r.id, acNo: r.acNo, ac: r.ac, hab: r.hab, caste, cls, how: cls === 'CONFLICT' ? 'conflict' : used.how || '', items,
+        parties: [...new Set(items.filter((i) => i.cls === cls).flatMap((i) => i.parties || []))], src: used.src || '',
         text: items.map((i) => i.leanText).filter(Boolean).join(' | '), shares: used.shares || null, ovr: items.some((i) => i.ovr), cls0: used.cls0 || '', note: used.note || '',
         why: cls === 'CONFLICT' ? 'Two answers for this caste in the same habitation disagree (' + items.map((i) => CLS_LABEL[i.cls] || i.cls).join(' / ') + ').' : (used.why || ''), kw: used.kw || '' });
     });
     return out;
   }
-  // habitation-level reported inclination: the answer given by most of the habitation's caste entries; castes count equally (not by population)
-  function habCat(entries) {
-    const v = entries.filter((e) => VALID.includes(e.cls));
-    if (!v.length) return entries.some((e) => e.cls === 'UNCLEAR' || e.cls === 'CONFLICT') ? 'UNCLEAR' : 'NONE';
-    const n = { BJP: 0, INC: 0, JDS: 0, MULTI: 0 }; v.forEach((e) => n[e.cls]++);
-    const rk = Object.keys(n).sort((a, b) => n[b] - n[a]);
-    return rk[0] !== 'MULTI' && n[rk[0]] > n[rk[1]] ? rk[0] : 'MULTI';
+
+  // ---- habitation conclusion: ONE reported inclination from all four forms (never "multiple") ----
+  // Points go to a party from each form; the party with most points is the conclusion. A tie is settled by the form that matters most
+  // (CPS first, then Political Parties, Caste, Hotspot). Every point is kept in `ev` so the reasoning can be read and challenged.
+  const W = { castePerCaste: 1, rank1: 3, rank2: 1, influencer: 0.5, hotspotMention: 0.5, polScenario: 3, localBody: 2 };
+  const FORMS = [['cps', 'CPS & Admin Issues'], ['parties', 'Political Parties'], ['caste', 'Caste Demographics & Dynamics'], ['hotspot', 'Hotspot & Influencer Details']];
+  function rankOf(t) {
+    const s = clean(t); if (!s) return 0;
+    const m = /(\d)\s*(?:st|nd|rd|th)/i.exec(s); if (m) return +m[1];
+    if (/ಮೊದಲ|first/i.test(s)) return 1; if (/ಎರಡನೇ|ಎರಡನೆ|second/i.test(s)) return 2; if (/ಮೂರನೇ|ಮೂರನೆ|third/i.test(s)) return 3;
+    return 0;
   }
-  // (re)classify every caste answer of a dataset and give each habitation its reported inclination. Safe to run on older saved datasets.
+  const single = (t) => { const ps = partiesIn(clean(t)); return ps.length === 1 ? ps[0] : ''; };
+  function concludeHab(r, entries) {
+    const P3 = () => ({ BJP: 0, INC: 0, JDS: 0 });
+    const F = { cps: P3(), parties: P3(), caste: P3(), hotspot: P3() }, ev = [];
+    const give = (form, party, pts, label) => { if (!party || !pts) return; F[form][party] += pts; ev.push({ form, party, pts, label }); };
+    // CPS: current political scenario / standing, and the local body scenario
+    const ps = classifyInclination(r.cps && r.cps.polScenario), lb = classifyInclination(r.cps && r.cps.localBody);
+    if (['BJP', 'INC', 'JDS'].includes(ps.cls)) give('cps', ps.cls, W.polScenario, 'Current political scenario and standing');
+    if (['BJP', 'INC', 'JDS'].includes(lb.cls)) give('cps', lb.cls, W.localBody, 'Current scenario of the local body');
+    // Political Parties: position of each party in the habitation
+    [['BJP', 'bjpPos'], ['INC', 'incPos'], ['JDS', 'jdsPos']].forEach(([k, f]) => { const rk = rankOf((r.parties || {})[f]); if (rk === 1) give('parties', k, W.rank1, PARTY_LBL[k] + ' is in 1st position'); else if (rk === 2) give('parties', k, W.rank2, PARTY_LBL[k] + ' is in 2nd position'); });
+    // Caste: every caste whose final leaning (own answer + influential castes) is one party
+    entries.forEach((e) => { if (['BJP', 'INC', 'JDS'].includes(e.cls)) give('caste', e.cls, W.castePerCaste, e.caste + ' leans ' + PARTY_LBL[e.cls]); });
+    // Hotspot & influencers: parties of influential persons, and any single party named in a hotspot field
+    (r.infl || []).forEach((i) => give('hotspot', single(i.who), W.influencer, 'Influential person' + (i.caste ? ' (' + i.caste + ')' : '') + ' belongs to ' + PARTY_LBL[single(i.who)]));
+    ['temples', 'festivals', 'apolitical', 'media', 'social', 'ngos', 'assoc', 'unions', 'rwa'].forEach((k) => give('hotspot', single((r.hot || {})[k]), W.hotspotMention, 'A ' + k + ' entry names ' + PARTY_LBL[single((r.hot || {})[k])]));
+    const total = P3(); ['BJP', 'INC', 'JDS'].forEach((k) => { total[k] = FORMS.reduce((a, [f]) => a + F[f][k], 0); });
+    const topOf = (o) => { const ks = ['BJP', 'INC', 'JDS'].sort((a, b) => o[b] - o[a]); return o[ks[0]] > 0 && o[ks[0]] > o[ks[1]] ? ks[0] : ''; };
+    const formTop = {}; FORMS.forEach(([f]) => { formTop[f] = topOf(F[f]); });
+    const hasEv = FORMS.filter(([f]) => F[f].BJP + F[f].INC + F[f].JDS > 0).map(([f]) => f);
+    let party = 'UNCLEAR', tie = false, tieBy = '';
+    if (hasEv.length) {
+      const mx = Math.max(total.BJP, total.INC, total.JDS), tops = ['BJP', 'INC', 'JDS'].filter((k) => total[k] === mx);
+      if (tops.length === 1) party = tops[0];
+      else { tie = true; let cand = tops;
+        for (const [f] of FORMS) { const m = Math.max(...cand.map((k) => F[f][k])); const c2 = cand.filter((k) => F[f][k] === m); if (c2.length < cand.length && m > 0) { cand = c2; if (cand.length === 1) break; } }
+        if (cand.length > 1) { // still level: the party whose castes make up most of the habitation (caste % as written)
+          const wt = {}; cand.forEach((k) => { wt[k] = 0; });
+          (r.castes || []).forEach((c) => { if (wt[c.cls] != null && typeof c.pct === 'number') wt[c.cls] += c.pct; });
+          const m = Math.max(...cand.map((k) => wt[k])), c3 = cand.filter((k) => wt[k] === m);
+          if (m > 0 && c3.length < cand.length) { cand = c3; tieBy = 'caste share'; }
+        } else tieBy = 'form';
+        party = cand.length === 1 ? cand[0] : 'UNCLEAR'; }
+    }
+    const agree = party === 'UNCLEAR' ? 0 : hasEv.filter((f) => formTop[f] === party).length;
+    const conf = party === 'UNCLEAR' ? 'none' : agree >= 3 && !tie ? 'high' : agree >= 2 ? 'medium' : 'low';
+    const sorted = ['BJP', 'INC', 'JDS'].sort((a, b) => total[b] - total[a]);
+    return { party, conf, tie, tieBy, agree, forms: hasEv.length, total, F, formTop, ev, margin: total[sorted[0]] - total[sorted[1]],
+      lbParty: ['BJP', 'INC', 'JDS'].includes(lb.cls) ? lb.cls : '', psParty: ['BJP', 'INC', 'JDS'].includes(ps.cls) ? ps.cls : '' };
+  }
+  // (re)classify every caste answer of a dataset and give each habitation its concluded inclination. Safe to run on older saved datasets.
   function enrichPolitics(ds) {
     (ds.records || []).forEach((r) => {
+      const inf = influentialCastes(r);
       (r.castes || []).forEach((c) => {
-        if (!c.ovr) { const k = classifyInclination(c.leanText); c.cls = k.cls; c.how = k.how; c.shares = k.shares; c.kw = k.kw; c.why = k.why; }
+        if (!c.ovr) { const k = classifyInclination(c.leanText); c.ans = k.cls; c.ansParties = k.parties; c.how = k.how; c.shares = k.shares; c.kw = k.kw; c.why = k.why; c.cls = k.cls; resolveCaste(c, inf); }
+        else c.parties = c.parties || [];
         c.lean = leanOf(c.cls);
       });
-      r.polCat = habCat(entriesOf(r));
+      r.conc = concludeHab(r, entriesOf(r));
+      r.polCat = r.conc.party;
       delete r.leanShare; delete r.leanTop; delete r.leanCoverage;
     });
     return ds;
@@ -198,8 +277,9 @@
     const cm = new Map();
     entries.forEach((e) => {
       let o = cm.get(e.caste);
-      if (!o) { o = { name: e.caste, habs: 0, BJP: 0, INC: 0, JDS: 0, MULTI: 0, UNCLEAR: 0, CONFLICT: 0, MISSING: 0, entries: [], numeric: 0 }; cm.set(e.caste, o); }
+      if (!o) { o = { name: e.caste, habs: 0, BJP: 0, INC: 0, JDS: 0, MULTI: 0, UNCLEAR: 0, CONFLICT: 0, MISSING: 0, entries: [], numeric: 0, multiNames: {} }; cm.set(e.caste, o); }
       o.habs++; o[e.cls]++; o.entries.push(e); if (e.shares) o.numeric++;
+      if (e.cls === 'MULTI' && e.parties.length) { const k = e.parties.map((x) => PARTY_LBL[x]).join(' + '); o.multiNames[k] = (o.multiNames[k] || 0) + 1; }
     });
     const castes = [...cm.values()].map((o) => {
       o.valid = o.BJP + o.INC + o.JDS + o.MULTI; o.responded = o.valid + o.UNCLEAR + o.CONFLICT;
@@ -210,13 +290,14 @@
       return o;
     });
     // ---- habitation-level distribution (overall and per constituency)
-    const blank = () => ({ BJP: 0, INC: 0, JDS: 0, MULTI: 0, UNCLEAR: 0, NONE: 0, recs: 0, used: 0 });
+    const blank = () => ({ BJP: 0, INC: 0, JDS: 0, UNCLEAR: 0, recs: 0, used: 0, high: 0, medium: 0, low: 0 });
     const hab = blank(), byAC = new Map();
-    records.forEach((r) => { const c = r.polCat || 'NONE'; hab[c]++; hab.recs++; let a = byAC.get(r.acNo); if (!a) { a = blank(); a.acNo = r.acNo; a.name = r.ac; byAC.set(r.acNo, a); } a[c]++; a.recs++; });
-    const fin = (o) => { o.used = o.recs - o.NONE; return o; }; fin(hab); byAC.forEach(fin);
+    records.forEach((r) => { const c = r.polCat || 'UNCLEAR', cf = (r.conc && r.conc.conf) || 'none'; let a = byAC.get(r.acNo); if (!a) { a = blank(); a.acNo = r.acNo; a.name = r.ac; byAC.set(r.acNo, a); }
+      [hab, a].forEach((o) => { o[c]++; o.recs++; if (o[cf] != null) o[cf]++; }); });
+    const fin = (o) => { o.used = o.recs - o.UNCLEAR; return o; }; fin(hab); byAC.forEach(fin);
     // ---- flags
     const rows = [], groups = [];
-    const rowOf = (code, e, extra) => Object.assign({ code, label: FLAGBY[code].label, caste: e.caste, acNo: e.acNo, ac: e.ac, hab: e.hab, recId: e.recId, text: e.text, cls: e.cls, clsLabel: CLS_LABEL[e.cls] || e.cls, how: e.how, ovr: e.ovr, action: FLAGBY[code].action }, extra || {});
+    const rowOf = (code, e, extra) => Object.assign({ code, label: FLAGBY[code].label, caste: e.caste, acNo: e.acNo, ac: e.ac, hab: e.hab, recId: e.recId, text: e.text, cls: e.cls, clsLabel: clsText(e.cls, e.parties), parties: e.parties, how: e.how, ovr: e.ovr, action: FLAGBY[code].action }, extra || {});
     castes.forEach((o) => {
       const dist = ['BJP', 'INC', 'JDS', 'MULTI', 'UNCLEAR'].filter((k) => o[k]).map((k) => (PARTY_LBL[k] || (k === 'MULTI' ? 'Multiple' : 'Unclear')) + ' ' + o[k]).join(' · ');
       const grp = (code, ents, note) => groups.push({ code, label: FLAGBY[code].label, caste: o.name, n: ents.length, entries: ents.map((e) => rowOf(code, e)), dist, note, action: FLAGBY[code].action, valid: o.valid, habs: o.habs });
@@ -228,10 +309,10 @@
     entries.forEach((e) => {
       const add = (code) => rows.push(rowOf(code, e));
       if (e.cls === 'UNCLEAR') add('unclear');
-      if (e.cls === 'MULTI') add('split');
+      if (e.cls === 'MULTI') rows.push(rowOf('split', e, { note: e.parties.length ? 'Parties named: ' + e.parties.map((x) => PARTY_LBL[x]).join(', ') + '.' : '' }));
       if (e.cls === 'MISSING') add('missing');
       if (e.cls === 'CONFLICT') rows.push(rowOf('conflict', e, { note: e.why }));
-      if (!e.ovr && ['lead', 'equal', 'unnamed-split', 'numeric', 'partial-share'].includes(e.how)) rows.push(rowOf('review', e, { note: { lead: 'Decided by a "more/most" wording cue.', equal: 'Decided by an "equal / half" wording cue.', 'unnamed-split': 'Read as split from "50-50" or "two parties" without party names.', numeric: 'Decided from the percentages written in the answer' + (e.shares ? ' (' + Object.keys(e.shares).map((k) => PARTY_LBL[k] + ' ' + e.shares[k] + '%').join(', ') + ').' : '.'), 'partial-share': 'Several parties named but only some have a percentage.' }[e.how] }));
+      if (!e.ovr && ['lead', 'equal', 'unnamed-split', 'numeric', 'partial-share', 'resolved', 'influential'].includes(e.how)) rows.push(rowOf('review', e, { note: { lead: 'Decided by a "more/most" wording cue.', equal: 'Decided by an "equal / half" wording cue.', 'unnamed-split': 'Read as split from "50-50" or "two parties" without party names.', numeric: 'Decided from the percentages written in the answer' + (e.shares ? ' (' + Object.keys(e.shares).map((k) => PARTY_LBL[k] + ' ' + e.shares[k] + '%').join(', ') + ').' : '.'), 'partial-share': 'Several parties named but only some have a percentage.', resolved: 'The answer named several parties; the influential-castes column of one of them settled it.', influential: 'The answer is empty or unclear; the leaning comes from the influential-castes column of the Political Parties form.' }[e.how] }));
       if (!e.ovr && e.why && e.cls !== 'CONFLICT') rows.push(rowOf('mismatch', e, { note: e.why }));
     });
     const counts = {};
@@ -242,7 +323,7 @@
     });
     const cnt = (k) => entries.filter((e) => e.cls === k).length;
     return { params: P, entries, castes, hab, byAC: [...byAC.values()], groups, rows, counts,
-      totals: { entries: entries.length, valid: entries.filter((e) => VALID.includes(e.cls)).length, unclear: cnt('UNCLEAR'), conflict: cnt('CONFLICT'), missing: cnt('MISSING'), reviewed: entries.filter((e) => e.ovr).length, numeric: entries.filter((e) => e.shares).length } };
+      totals: { entries: entries.length, valid: entries.filter((e) => VALID.includes(e.cls)).length, unclear: cnt('UNCLEAR'), conflict: cnt('CONFLICT'), missing: cnt('MISSING'), reviewed: entries.filter((e) => e.ovr).length, conc: { high: hab.high, medium: hab.medium, low: hab.low, none: hab.UNCLEAR }, numeric: entries.filter((e) => e.shares).length } };
   }
 
   // ---------- castes ----------
@@ -756,19 +837,20 @@
       'JD(S) position', 'JD(S) leaders', 'JD(S) influential castes', 'JD(S) remarks', 'Other parties', 'Other party position', 'Other party leaders', 'Other party castes', 'Other party remarks',
       'Temples / Mathas', 'Festivals', 'Apolitical individuals', 'Media / journalists', 'Social media influencers', 'NGOs', 'Caste associations', 'Labour unions', 'Resident welfare associations',
       'Major administrative issues', 'Local body scenario', 'Political scenario',
-      'Reported inclination (habitation level)', 'Main caste % total', 'Issue themes', 'Data notes');
+      'Concluded inclination (all four forms)', 'Confidence', 'BJP points', 'INC points', 'JD(S) points', 'Local body leans', 'Political standing leans', 'Main caste % total', 'Issue themes', 'Data notes');
     const aoa = [head];
     ds.records.forEach((r) => {
       const row = [mdy(r.date), r.acNo, r.ac, r.by, r.hab, r.cps.pop == null ? '' : r.cps.pop, r.cps.taluk, r.cps.zilla, r.cps.hobli];
       for (let s = 1; s <= 8; s++) {
         const c = r.castes.find((x) => x.slot === s), inf = r.infl.find((x) => x.slot === s);
-        row.push(c ? c.name : '', c && c.pct != null ? c.pct : '', c ? (c.cls && c.cls !== 'MISSING' ? CLS_LABEL[c.cls] : '') + (c && c.ovr ? ' (reviewed)' : '') : '', c ? c.leanText : '', inf ? (inf.who + (inf.phones.length ? ' ' + inf.phones.join(', ') : '')).trim() : '');
+        row.push(c ? c.name : '', c && c.pct != null ? c.pct : '', c ? (c.cls && c.cls !== 'MISSING' ? clsText(c.cls, c.parties) : '') + (c && c.ovr ? ' (reviewed)' : '') : '', c ? c.leanText : '', inf ? (inf.who + (inf.phones.length ? ' ' + inf.phones.join(', ') : '')).trim() : '');
       }
       const P = r.parties, H = r.hot, C = r.cps;
       row.push(P.bjpPos, P.bjpLead, P.bjpCastes, P.bjpRem, P.incPos, P.incLead, P.incCastes, P.incRem, P.jdsPos, P.jdsLead, P.jdsCastes, P.jdsRem, P.othParty, P.othPos, P.othLead, P.othCastes, P.othRem,
         H.temples, H.festivals, H.apolitical, H.media, H.social, H.ngos, H.assoc, H.unions, H.rwa, C.issues, C.localBody, C.polScenario);
       const notes = ds.issues.filter((i) => i.hab === r.hab && i.sheet === ds.sheets.master && i.sev === 'warn').map((i) => i.msg).join(' | ');
-      row.push(CLS_LABEL[r.polCat] || '', r.pctSum, (C.themes || []).join(', '), notes);
+      const cc = r.conc || { total: {}, conf: '' };
+      row.push(PARTY_LBL[r.polCat] || 'Unclear', cc.conf === 'none' ? '' : cc.conf, cc.total.BJP, cc.total.INC, cc.total.JDS, PARTY_LBL[cc.lbParty] || '', PARTY_LBL[cc.psParty] || '', r.pctSum, (C.themes || []).join(', '), notes);
       aoa.push(row);
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Cleaned Master');
@@ -884,7 +966,7 @@
     return { errors, warnings };
   }
 
-  const api = { cleanWorkbook, buildExport, classifyLean, classifyInclination, enrichPolitics, politicalAnalysis, entriesOf, habCat, CLS_LABEL, FLAGS, POL, canonCaste, pct, phones, text, themesIn, validateWorkbook, validateDataset };
+  const api = { cleanWorkbook, buildExport, classifyLean, classifyInclination, enrichPolitics, politicalAnalysis, entriesOf, concludeHab, influentialCastes, clsText, CLS_LABEL, FLAGS, FORMS, W, POL, canonCaste, pct, phones, text, themesIn, validateWorkbook, validateDataset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LSA = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
