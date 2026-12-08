@@ -1,12 +1,12 @@
-# Cloudflare Workers: the static site (dist/) plus a very small Worker that only answers /api/sync
-# (the "Sync Google Sheet" button; it starts the GitHub Actions workflow). Every other request is served from dist/.
-# Workers Git flow:  Build command  = npm run build
-#                    Deploy command = npx wrangler deploy
-name = "lsa-habitation-dashboard"
+name = "ka-lsa-dashboard"
 main = "src/worker.js"
 compatibility_date = "2026-11-01"
+keep_vars = true
 
 [assets]
 directory = "./dist"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
+
+[vars]
+GITHUB_REPO = "karthickravi10/KA-LSA-Dashboard"
