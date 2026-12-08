@@ -1,3 +1,10 @@
+      - name: Show what GitHub checked out
+        run: |
+          pwd
+          git log -1 --oneline
+          git branch -a
+          ls -la
+          ls -la scripts sync
 name: Sync Google Sheet
 
 on:
