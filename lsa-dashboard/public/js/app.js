@@ -610,6 +610,7 @@ const fdt=x=>{const d=new Date(x);if(isNaN(d))return '–';const p=n=>String(n).
 function head(){
   const admin=isAdmin(),ds=full;
   $('#up').hidden=!admin;
+  $('#sync').hidden=!(admin&&syncOK);
   $('#dl').hidden=!(admin&&ds);
   $('#hist').hidden=!admin;
   $('#who').hidden=!profile;
@@ -638,7 +639,7 @@ function closeModal(){if(!uploading)$('#modal').innerHTML='';}
 // ---------- sign-in / session ----------
 function resetUser(){
   if(stopSub){stopSub();stopSub=null;}
-  session=null;profile=null;full=null;ds=null;D=null;G.ac=G.lean=G.caste='';appState=null;knownVersion=-1;
+  session=null;profile=null;syncOK=false;full=null;ds=null;D=null;G.ac=G.lean=G.caste='';appState=null;knownVersion=-1;
   $('#layer').innerHTML='';if(!uploading)$('#modal').innerHTML='';
 }
 async function onSession(s){
@@ -648,7 +649,35 @@ async function onSession(s){
   session=s;loadState='loading';renderAll();
   try{profile=await LSABackend.getProfile(s);}catch(e){loadErr=e.message;loadState='error';renderAll();return;}
   if(profile.role==='pending'){loadState='pending';renderAll();return;}
+  initSync();
   await loadLive();
+}
+// ---------- Google Sheet sync (administrators; only when the Cloudflare Worker is deployed and configured) ----------
+let syncOK=false;
+async function initSync(){
+  syncOK=false;
+  try{
+    const r=await fetch('/api/sync',{headers:{authorization:'Bearer '+session.access_token},cache:'no-store'});
+    if(r.ok&&/json/.test(r.headers.get('content-type')||'')){const j=await r.json();syncOK=!!j.configured;}
+  }catch(e){}
+  head();
+}
+async function syncNow(){
+  if(!isAdmin()||uploading||!syncOK)return;
+  uploading=true;const b=$('#sync');b.disabled=true;b.textContent='Syncing…';
+  try{
+    const s=await LSABackend.getSession();
+    const r=await fetch('/api/sync',{method:'POST',headers:{authorization:'Bearer '+s.access_token}});
+    let j;try{j=await r.json();}catch(e){j={state:'error',message:'The sync service did not answer ('+r.status+').'};}
+    if(j.state==='published'){
+      const x=await LSABackend.fetchCurrent();$('#layer').innerHTML='';if(x.dataset)setData(x.dataset,x.state);
+      toast(`Synced ${j.records} habitations from the Google Sheet. Data through ${fdl(j.latest)}.`);
+    }else if(j.state==='failed'){
+      modal(`<div class="mhead"><div><h2>Google Sheet not published</h2><div class="sub">${esc(j.sheet||'')}</div></div><button class="btn" data-act="closemodal">Close</button></div><div class="sec" style="background:var(--warnbg)"><h3 style="color:var(--warn)">${esc(j.title||'Sync failed')}</h3><ul class="ulist">${(j.errors||[{msg:j.message}]).map(x=>`<li>${x.sheet?`<b>${esc(x.sheet)}</b>: `:''}${esc(x.msg)}</li>`).join('')}</ul><p class="sub" style="margin:8px 0 0">The dashboard still shows the previous data. Fix the Sheet and press Sync again.</p></div>`);
+    }else if(j.state==='unchanged'){toast('The Google Sheet has not changed since the last sync.');}
+    else toast(j.message||'The Google Sheet could not be synced.');
+  }catch(e){toast('The Google Sheet could not be synced: '+(e&&e.message?e.message:e));}
+  finally{uploading=false;b.disabled=false;b.textContent='Sync Google Sheet';}
 }
 async function loadLive(){
   loadState='loading';renderAll();
@@ -807,6 +836,7 @@ document.addEventListener('change',e=>{
 });
 $('#up').addEventListener('click',()=>$('#file').click());
 $('#dl').addEventListener('click',download);
+$('#sync').addEventListener('click',syncNow);
 document.addEventListener('submit',async e=>{
   const f=e.target;if(!f||(f.id!=='loginform'&&f.id!=='pwform'))return;
   e.preventDefault();

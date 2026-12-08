@@ -124,6 +124,13 @@ Neither changes a classification rule or a calculation; both make the merged rec
 * A real tie (50:50, "equal", "both", ಸಮಬಲ) is shown as **"BJP + INC level"**, with the reason in the tooltip. A text that names no party at all is shown as **"no party named"**.
   The label "no party read" no longer exists. The cleaned Excel carries the same wording. Older uploads are re-read on load, so no re-upload is needed.
 
+## Added: live data from the Google Sheet
+* New `sync/sheet-sync.mjs` (service-account sign-in to Google, export of the Sheet as Excel, the same `validateWorkbook` / `cleanWorkbook` / `validateDataset` code as a manual upload, then the same tables and `publish_upload()`),
+  `src/worker.js` (schedule + `/api/sync`), `scripts/sync-sheet.mjs` and `.github/workflows/sheet-sync.yml` (free scheduler).
+* The job signs in as a dedicated administrator account, so there is still no service-role key anywhere; `supabase/schema.sql` is unchanged.
+* A "Sync Google Sheet" button appears for administrators only when the Worker is deployed and configured.
+* Details and set-up: `docs/GOOGLE_SHEET_SYNC.md`.
+
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).
 * `phone-invalid` and similar counters count one per Master row, so a habitation submitted twice with the same bad number counts twice in "fixes applied" (the row-level notes are correct).

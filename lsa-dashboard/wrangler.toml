@@ -1,7 +1,14 @@
-# Cloudflare: static site served from dist/ (Workers Static Assets, no Worker script).
-# Used by Cloudflare's current "Workers" Git flow:  Build command  = npm run build
-#                                                    Deploy command = npx wrangler deploy
-# (For the older Pages flow see README section 3B: it takes the output directory in its own form.)
+# Cloudflare Workers: the static site served from dist/ (Workers Static Assets, no Worker script).
+# Workers Git flow:  Build command  = npm run build
+#                    Deploy command = npx wrangler deploy
+# The Google Sheet sync runs on GitHub Actions (.github/workflows/sheet-sync.yml), so nothing else is needed here.
+#
+# Optional, paid Workers plan only: to get a "Sync Google Sheet" button in the dashboard, add these lines
+# (see docs/GOOGLE_SHEET_SYNC.md, option A) and use the Worker instead of GitHub Actions:
+#   main = "src/worker.js"
+#   compatibility_flags = ["nodejs_compat"]
+#   [assets] ... binding = "ASSETS" ; run_worker_first = ["/api/*"]
+#   [triggers] crons = ["*/15 * * * *"]
 name = "lsa-habitation-dashboard"
 compatibility_date = "2026-11-01"
 

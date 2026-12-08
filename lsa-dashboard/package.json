@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "ALLOW_EMPTY_CONFIG=1 node scripts/build.mjs && npx --yes serve dist -l 8788",
-    "test": "node tests/make-fixtures.mjs && node tests/processing.test.mjs"
+    "test": "node tests/make-fixtures.mjs && node tests/processing.test.mjs",
+    "sync": "node scripts/sync-sheet.mjs"
   },
   "engines": {
     "node": ">=18"
