@@ -18,18 +18,14 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: lsa-dashboard
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Show what GitHub checked out
-        run: |
-          pwd
-          git log -1 --oneline
-          git branch -a
-          ls -la
-          ls -la scripts sync
       - name: Sync
         run: node scripts/sync-sheet.mjs
         env:
