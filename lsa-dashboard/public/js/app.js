@@ -300,9 +300,17 @@ function viewParties(){
   return secStrip(1)+k+`<div class="grid2e">${byConstituencyCard()}${casteLeanCard()}</div>`+scenarioCard()+evidenceCard()+methodCard()+`<div class="grid1">${positionsCard()}</div>`+partyTable()+note;
 }
 // Local body scenario and current political scenario, for every habitation, highlighted
+// chip for one scenario answer: the party it favours, "X + Y level" when it names parties without favouring one, or "no party named"
+function scnChip(party,parties,why,txt){
+  const tip=why?` title="${esc(why)}"`:'';
+  if(party)return `<span${tip}>${chipLean(party)}</span>`;
+  if(!txt)return '<span class="chip">not recorded</span>';
+  if(parties&&parties.length>1)return `<span class="chip"${tip}>${esc(parties.join(' + '))} level</span>`;
+  return `<span class="chip"${tip}>no party named</span>`;
+}
 function scenarioTable(rs,max){
-  const pc=r=>r.conc&&r.conc.psParty?chipLean(r.conc.psParty):'<span class="chip">no party read</span>';
-  const lc=r=>r.conc&&r.conc.lbParty?chipLean(r.conc.lbParty):'<span class="chip">no party read</span>';
+  const pc=r=>{const k=r.conc||{};return scnChip(k.psParty,k.psParties,k.psWhy,r.cps.polScenario);};
+  const lc=r=>{const k=r.conc||{};return scnChip(k.lbParty,k.lbParties,k.lbWhy,r.cps.localBody);};
   const rows=rs.slice(0,max||400).map(r=>`<tr ${rowAttr(r)}>${rowHead(r)}<td class="scn lb kn" lang="kn"><div class="who">${ico('landmark')}${lc(r)}</div>${r.cps.localBody?`<div class="q">${esc(r.cps.localBody)}</div>`:'<span class="sub">not recorded</span>'}</td><td class="scn ps kn" lang="kn"><div class="who">${ico('flag')}${pc(r)}</div>${r.cps.polScenario?`<div class="q">${esc(r.cps.polScenario)}</div>`:'<span class="sub">not recorded</span>'}</td><td>${chipConc(r)}</td></tr>`).join('');
   return `<div class="tbl scn-t"><table style="min-width:900px"><thead><tr><th>Habitation</th><th>${ico('landmark')} Current scenario of the local body</th><th>${ico('flag')} Current political scenario and standing</th><th>Concluded inclination</th></tr></thead><tbody>${rows||emptyRow(4)}</tbody></table></div>${rs.length>(max||400)?`<div class="sub">Showing the first ${max||400}. Narrow with the filters above.</div>`:''}`;
 }
@@ -314,7 +322,7 @@ function scenarioCard(){
   const rs=ds.records,n=rs.length;
   const both=rs.filter(r=>r.conc&&r.conc.lbParty&&r.conc.psParty),agree=both.filter(r=>r.conc.lbParty===r.conc.psParty).length;
   const lbc=countBy(rs.map(r=>r.conc&&r.conc.lbParty)),psc=countBy(rs.map(r=>r.conc&&r.conc.psParty));
-  const row=(t,o,icn)=>`<div class="scn-sum"><div class="t">${ico(icn)}<b>${t}</b></div>${stack(HCATS.slice(0,3).map(([kk,l,col])=>({k:kk,l,v:o[kk]||0,c:col})).concat([{k:'n',l:'No party read',v:n-(o.BJP||0)-(o.INC||0)-(o.JDS||0),c:'var(--unk)'}]))}<div class="sub" style="margin-top:3px">${HCATS.slice(0,3).filter(([kk])=>o[kk]).map(([kk,l])=>`${l} ${o[kk]}`).join(' · ')||'no party read'}${n-(o.BJP||0)-(o.INC||0)-(o.JDS||0)?` · no party read in ${n-(o.BJP||0)-(o.INC||0)-(o.JDS||0)}`:''}</div></div>`;
+  const row=(t,o,icn)=>`<div class="scn-sum"><div class="t">${ico(icn)}<b>${t}</b></div>${stack(HCATS.slice(0,3).map(([kk,l,col])=>({k:kk,l,v:o[kk]||0,c:col})).concat([{k:'n',l:'Level or no party named',v:n-(o.BJP||0)-(o.INC||0)-(o.JDS||0),c:'var(--unk)'}]))}<div class="sub" style="margin-top:3px">${HCATS.slice(0,3).filter(([kk])=>o[kk]).map(([kk,l])=>`${l} ${o[kk]}`).join(' · ')||'no party named'}${n-(o.BJP||0)-(o.INC||0)-(o.JDS||0)?` · level between parties or no party named in ${n-(o.BJP||0)-(o.INC||0)-(o.JDS||0)}`:''}</div></div>`;
   return `<div class="card hilite"><h2>${ico('landmark')} Local body and political standing in every habitation</h2><p class="note">These two answers carry the most weight in the conclusion. For each habitation they are shown below in the field team's words with the party read from them.${both.length?` Where both name a party they agree in <b>${agree}</b> of ${both.length} habitations.`:''}</p>
    ${row('Current scenario of the local body',lbc,'landmark')}${row('Current political scenario and standing',psc,'flag')}
    <div class="tools" style="margin:12px 0 8px"><input type="search" id="lpq" placeholder="Search habitation or scenario text" value="${esc(filt.lpq)}" aria-label="Search scenarios"><select id="lbp" aria-label="Local body party"><option value="">Local body: any</option>${HCATS.slice(0,3).map(([kk,l])=>`<option value="${kk}" ${filt.lbp===kk?'selected':''}>Local body: ${l}</option>`).join('')}</select><select id="psp" aria-label="Political standing party"><option value="">Standing: any</option>${HCATS.slice(0,3).map(([kk,l])=>`<option value="${kk}" ${filt.psp===kk?'selected':''}>Standing: ${l}</option>`).join('')}</select><span class="sub">${filteredScn().length} of ${n}</span></div>
@@ -540,8 +548,8 @@ function politicalValidation(){
 // ---------- drawer ----------
 function scenarioBlock(r){
   const C=r.cps,K=r.conc||{};
-  const one=(icn,t,txt,party)=>`<div class="scn-box"><div class="t">${ico(icn)}<b>${t}</b>${party?chipLean(party):'<span class="chip">no party read</span>'}</div><div class="q kn" lang="kn">${txt?esc(txt):'<span class="sub">Not recorded for this habitation.</span>'}</div></div>`;
-  return `<div class="sec hilite"><h3>Local body and political standing</h3><div class="scn-pair">${one('landmark','Current scenario of the local body',C.localBody,K.lbParty)}${one('flag','Current political scenario and standing',C.polScenario,K.psParty)}</div></div>`;
+  const one=(icn,t,txt,party,parties,why)=>`<div class="scn-box"><div class="t">${ico(icn)}<b>${t}</b>${scnChip(party,parties,why,txt)}</div><div class="q kn" lang="kn">${txt?esc(txt):'<span class="sub">Not recorded for this habitation.</span>'}</div></div>`;
+  return `<div class="sec hilite"><h3>Local body and political standing</h3><div class="scn-pair">${one('landmark','Current scenario of the local body',C.localBody,K.lbParty,K.lbParties,K.lbWhy)}${one('flag','Current political scenario and standing',C.polScenario,K.psParty,K.psParties,K.psWhy)}</div></div>`;
 }
 function concBlock(r){
   const K=r.conc;if(!K)return '';

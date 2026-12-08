@@ -264,6 +264,30 @@ t('export carries the conclusion, confidence, points and the local body / standi
   const p2 = rows.find((r) => r['Habitation'] === 'P2'); assert.equal(p2['Concluded inclination (all four forms)'], 'BJP'); assert.ok(['High', 'Medium', 'Low', 'high', 'medium', 'low'].includes(p2['Confidence']));
   assert.ok('Local body leans' in p2 && 'Political standing leans' in p2 && 'BJP points' in p2);
 });
+console.log('reading the party out of the written local-body and political-standing text');
+const LP = (x) => LSA.leadParty(x);
+t('"traditionally BJP, but vote INC" reads as INC (the Hirekerur case)', () => { assert.equal(LP("Even though Lingayat votes are high in the town, an inclination toward BJP is traditional, but people now vote for INC.").party, 'INC'); });
+t('earlier party / present party: the present one wins, in English and Kannada', () => {
+  assert.equal(LP('Earlier it was BJP, but now INC is leading').party, 'INC');
+  assert.equal(LP('INC was previously dominant in this area, but now people lean towards the BJP.').party, 'BJP');
+  assert.equal(LP('ಹಿಂದೆ ಕಾಂಗ್ರೆಸ್ ಇತ್ತು ಆದರೆ ಈಗ ಬಿಜೆಪಿ ಪರ ಒಲವು ಇದೆ').party, 'BJP');
+});
+t('a weak or setback party is not the one favoured', () => { assert.equal(LP('BJP is strong, INC is weak').party, 'BJP'); assert.equal(LP('Setback for INC last time. Inclination is toward BJP this time as well.').party, 'BJP'); });
+t('stated shares decide when parties are named together', () => { assert.equal(LP('There is around 60% inclination toward Congress and around 40% inclination toward BJP.').party, 'INC'); });
+t('the real Hirekerur wording (Kannada: BJP-voting Lingayats, but INC favoured, "even though") reads as INC', () => { assert.equal(LP('ಪಟ್ಟಣದಲ್ಲಿ ಲಿಂಗಾಯತ ಮತಗಳು ಹೆಚ್ಚಿದ್ದರೂ,ಕಾಂಗ್ರೆಸ್ ಪರವಾದ ಒಲವು ಕಂಡುಬರುತ್ತಿದೆ.ಲಿಂಗಾಯತರು ಬಿಜೆಪಿ ಮತವಾಗಿದ್ದರೂ,ಕಾಂಗ್ರೆಸ್ ಗೆ ಮತಹಾಕುತ್ತಾರೆ. ಇಲ್ಲಿ ಪಕ್ಷಕ್ಕಿಂತ ವ್ಯಕ್ತಿಯನ್ನು ಹೆಚ್ಚು ಆಧ್ಯತೆ ನೀಡಿರುವುದು ಕಾಂಗ್ರೆಸ್ ಗೆ ಶಕ್ತಿತಂದಿದೆ.').party, 'INC'); });
+t('"edge over X" favours the other party; "50-40-10 respectively" follows the order named', () => {
+  assert.equal(LP('The BJP has established dominance and holds an edge over the INC. However, there is stiff competition from the INC. Overall, sentiment leans towards the BJP.').party, 'BJP');
+  assert.equal(LP('The current picture is 50-40-10 respectively to the INC, BJP and JD(S).').party, 'INC');
+});
+t('a true tie stays level and keeps both party names, never "no party"', () => {
+  for (const x of ['BJP and INC have equal strength', 'public inclination is 50% toward BJP and 50% toward INC', 'ಬಿಜೆಪಿ ಮತ್ತು ಕಾಂಗ್ರೆಸ್ ಸಮಬಲ', 'People lean towards both BJP and INC']) { const r = LP(x); assert.equal(r.party, ''); assert.equal(r.how, 'level'); assert.deepEqual(r.parties.slice().sort(), ['BJP', 'INC']); assert.ok(r.why); }
+});
+t('negated and party-free texts are labelled as such', () => { assert.equal(LP('No BJP presence here').how, 'negated'); assert.equal(LP('Local body has no regular income and depends on grants').how, 'none'); assert.equal(LP('').how, 'blank'); });
+t('the conclusion now carries the parties named and the reason', () => {
+  const x = LSA.concludeHab({ cps: { polScenario: 'Earlier it was BJP, but now INC is leading', localBody: 'BJP and INC have equal strength' }, castes: [], hot: {} }, []);
+  assert.equal(x.psParty, 'INC'); assert.equal(x.lbParty, ''); assert.deepEqual(x.lbParties.slice().sort(), ['BJP', 'INC']); assert.ok(x.psWhy && x.lbWhy);
+});
+
 console.log('manual review through the workbook (Political Review sheet)');
 const rd = LSA.cleanWorkbook(XLSX, load('politics_review.xlsx'), { fileName: 'politics_review.xlsx', now: Date.UTC(2026, 11, 4) });
 const ra = LSA.politicalAnalysis(rd.records);

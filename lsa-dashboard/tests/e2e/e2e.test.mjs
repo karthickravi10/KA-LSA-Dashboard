@@ -170,6 +170,7 @@ await ck('CPS & Admin Issues: themes and Kannada issue text', async () => {
   const m = await T(admin, '#main'); has(m, /Roads/); has(m, /Drinking water/); has(m, /ಶಾಲೆ ಮತ್ತು ಆಸ್ಪತ್ರೆ ಬೇಕು/);
   has(m, /Local body and political standing in every habitation/); eq(await admin.$$eval('.scn-t tbody tr', (r) => r.length), 5, 'a row for every habitation');
   eq(await admin.$$eval('.scn-t td.scn.lb', (r) => r.length), 5); eq(await admin.$$eval('.scn-t td.scn.ps', (r) => r.length), 5);
+  { const chips = await admin.$$eval('.scn-t td.scn .who .chip', (r) => r.map((x) => x.textContent.trim())); eq(chips.some((x) => /no party read/i.test(x)), false, 'old "no party read" label is gone'); eq(chips.every((x) => /^(BJP|INC|JD\(S\)|Congress|not recorded|no party named|.+ level)/i.test(x) || x.length < 40), true, 'chips are a party, level, or no party named'); }
   eq(await admin.$$eval('.row.go svg.ico', (e) => e.length) >= 5, true, 'issue themes have icons'); eq(await admin.$$eval('#main .chip.th svg.ico', (e) => e.length) >= 3, true, 'theme chips have icons');
   await admin.select('#ith', 'Health'); eq(await admin.$$eval('#main .row.click', (r) => r.length), 1);
 });

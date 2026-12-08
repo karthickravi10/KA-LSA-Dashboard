@@ -97,13 +97,92 @@
     const shares = {}, only = [...new Set(hits.map((h) => h.k))];
     nums.forEach((n) => {
       let best = null, bd = 1e9;
-      hits.forEach((h) => { const after = h.i >= n.j, d = after ? h.i - n.j : n.i >= h.j ? n.i - h.j : 0, dd = d + (after ? 0 : 3); if (d <= 24 && dd < bd) { bd = dd; best = h.k; } });
+      hits.forEach((h) => { const after = h.i >= n.j, d = after ? h.i - n.j : n.i >= h.j ? n.i - h.j : 0, dd = d + (after ? 0 : 3); if (d <= 24 && (dd < bd || (dd === bd && after))) { bd = dd; best = h.k; } });
       if (!best && only.length === 1 && nums.length === 1) best = only[0];
       if (best && shares[best] == null) shares[best] = n.v;
     });
     return Object.keys(shares).length ? shares : null;
   }
   const PARTY_LBL = { BJP: 'BJP', INC: 'INC', JDS: 'JD(S)' };
+
+  // ---------- reading a narrative (local body scenario, political scenario and standing, hotspot / influencer text) ----------
+  // Short caste answers that name two parties are "Multiple". Narrative text is different: staff write a sentence such as
+  // "Lingayats are traditionally BJP voters, but they now vote INC because ...". Both parties are named, yet the sentence says which one the
+  // habitation leans to. leadParty weighs the wording instead of only counting names: favouring words (inclination, vote for, support, strength,
+  // dominance, lead) raise a party; "traditionally / earlier / even if / although" lower it; "not / against / no" cancel it; whatever follows
+  // "but / however" outweighs what comes before. A party is returned only when it clearly leads; otherwise the parties named are returned
+  // with no winner, and nothing is guessed.
+  const U = '[\\u0CBE-\\u0CCD]';
+  const POSW = new RegExp('\\b(?:favou?r\\w*|inclin\\w*|lean\\w*|vot(?:e|es|ed|ing|ers?)|support\\w*|strength\\w*|strong\\w*|dominan\\w*|dominat\\w*|leading|leads?|ahead|win|wins|won|winning|holds?|stronghold|advantage|rapport|trend\\w*|prefer\\w*|majority|popular\\w*|upper hand|now|currently)\\b|ಒಲವು|ಒಲವ|ಪರ(?!' + U + ')|ಬೆಂಬಲ|ಮತ(?!' + U + ')|ಗೆಲ್ಲ|ಗೆಲುವ|ಪ್ರಾಬಲ್ಯ|ಹಿಡಿತ|ಬಲ(?!' + U + ')|ಮುಂದೆ|ಹೆಚ್ಚು|ಜನಪ್ರಿಯ|ಈಗ|ಇದೀಗ|ಸದ್ಯ|ಪ್ರಸ್ತುತ|ಪ್ರಸುತ|ಭದ್ರ ?ಕೋಟೆ|ಪ್ರಭಾವ', 'i');
+  const CONCW = new RegExp('\\b(?:even though|even if|although|though|traditionally|previously|earlier|formerly|used to|once|in the past|historically)\\b|ಹಿಂದೆ|ಹಿಂದಿನ|ಸಾಂಪ್ರದಾಯಿಕ|ಮೊದಲು|ಇದ್ದರೂ|ಆದರೂ|ಆಗಿದ್ದರೂ|ಇದ್ದರೆ ಸಹ|ದ್ದರೂ|ದರೂ|ಆಗಿದ್ದರು|ಇದ್ದರು|ಆಗಿತ್ತು|ಇತ್ತು|ಆಗಿದ್ದ(?!' + U + ')', 'i');
+  const CONTR = /\b(?:but|however|yet|whereas|nevertheless|still)\b|ಆದರೆ|ಆದಾಗ್ಯೂ|ಹಾಗಿದ್ದರೂ|ಬದಲಾಗಿ/i;
+  const NEGW = new RegExp('(?:ಿಲ್ಲ|ಇಲ್ಲ)(?![' + KN + '])|ಅಲ್ಲ(?![' + KN + '])|ವಿರೋಧ|ವಿರುದ್ಧ|\\bnot\\b|\\bno\\b|\\bnever\\b|\\bagainst\\b|\\bwithout\\b|\\black\\b|\\bweak\\w*|\\b(?:edge|lead|ahead|advantage|upper hand)\\s+(?:of|over)\\b|\\blost\\b|anti[- ]?incumbency|\\bsetbacks?\\b|\\bdeclin\\w*|\\breduced\\b|ಕಳೆದು|ಕೊರತೆ|ದುರ್ಬಲ', 'i');
+  const HEDGEW = new RegExp('\\b(?:some|few|little|slightly|partly|only|minor|small)\\b|ಕೆಲವು|ಸ್ವಲ್ಪ|ಒಂದಿಷ್ಟು|ಅಲ್ಪ', 'i');
+  function leadParty(raw) {
+    const s = clean(raw);
+    if (!s || isPlaceholder(s)) return { party: '', parties: [], how: 'blank', why: '' };
+    const hits = partyHits(s), named = [...new Set(hits.map((h) => h.k))];
+    if (!named.length) return { party: '', parties: [], how: 'none', why: '' };
+    const cidx = (() => { const m = CONTR.exec(s); return m ? m.index : -1; })();
+    const ranges = []; { const sp = new RegExp('[;.!?\\n]|' + CONTR.source, 'gi'); let last = 0, m; while ((m = sp.exec(s))) { ranges.push([last, m.index]); last = m.index + m[0].length; if (!m[0].length) sp.lastIndex++; } ranges.push([last, s.length]); }
+    const ws = { BJP: [], INC: [], JDS: [] }, sc = { BJP: 0, INC: 0, JDS: 0 }, cue = { BJP: 0, INC: 0, JDS: 0 }, past = { BJP: 0, INC: 0, JDS: 0 }, neg = { BJP: 0, INC: 0, JDS: 0 };
+    // every favouring / earlier / negating word is given to the nearest party name in its own clause
+    const flag = hits.map(() => ({ cue: 0, past: 0, neg: 0, hedge: 0 }));
+    const clauseOf = (i) => ranges.find(([x, y]) => i >= x && i < y) || [0, s.length];
+    const assign = (rx, key) => {
+      const g = new RegExp(rx.source, 'gi'); let m;
+      while ((m = g.exec(s))) {
+        const mid = m.index + m[0].length / 2; let C = clauseOf(m.index);
+        // the Kannada "even though" ending (…ದ್ದರೂ) closes its own comma clause: it belongs to the party before it, not the one after the comma
+        if (/ರೂ$/.test(m[0])) { const a0 = Math.max(C[0], s.lastIndexOf(',', m.index) + 1), b0 = s.indexOf(',', m.index); C = [a0, b0 < 0 || b0 > C[1] ? C[1] : b0]; }
+        let best = -1, bd = 1e9;
+        hits.forEach((h, n) => { if (h.i >= C[0] && h.i < C[1]) { const d = Math.abs((h.i + h.j) / 2 - mid); if (d < bd) { bd = d; best = n; } } });
+        if (best > -1) flag[best][key]++;
+        if (!m[0].length) g.lastIndex++;
+      }
+    };
+    assign(POSW, 'cue'); assign(CONCW, 'past'); assign(NEGW, 'neg'); assign(HEDGEW, 'hedge');
+    // parties listed together ("BJP and INC", "BJP, INC and JD(S)") share the words that apply to the list
+    for (let n = 0; n < hits.length;) {
+      let m = n; while (m + 1 < hits.length && /^\s*(?:,|and|&|\/|or|ಮತ್ತು|ಹಾಗೂ|ಅಥವಾ|ಹಾಗು|-|–)?\s*(?:,|and|&)?\s*$/i.test(s.slice(hits[m].j, hits[m + 1].i))) m++;
+      if (m > n) { const u = { cue: 0, past: 0, neg: 0, hedge: 0 }; for (let k = n; k <= m; k++) ['cue', 'past', 'neg', 'hedge'].forEach((q) => { u[q] = Math.max(u[q], flag[k][q]); }); for (let k = n; k <= m; k++) flag[k] = { ...u }; }
+      n = m + 1;
+    }
+    hits.forEach((h, n) => {
+      const f = flag[n]; let w = 1;
+      if (f.cue) { w = 2.5; cue[h.k]++; }
+      if (f.past) { w *= 0.25; past[h.k]++; }
+      if (f.hedge && w > 0) w *= 0.4;
+      if (f.neg) { w = -1; neg[h.k]++; }
+      if (cidx > -1 && h.i < cidx && hits.some((x) => x.i > cidx)) w *= 0.6;
+      ws[h.k].push(w);
+    });
+    ['BJP', 'INC', 'JDS'].forEach((k) => { const a = ws[k].sort((x, y) => y - x); sc[k] = a.length ? (a[0] > 0 ? a[0] + 0.3 * a.slice(1).filter((x) => x > 0).reduce((q, x) => q + x, 0) : Math.min(...a)) : 0; });
+    const ks = named.slice().sort((x, y) => sc[y] - sc[x]), top = ks[0], second = ks[1];
+    const lbl = (k) => PARTY_LBL[k];
+    // "50–40–10 respectively to INC, BJP and JD(S)": the numbers follow the order the parties are named in
+    const resp = /(\d{1,3})\s*[–\-:/]\s*(\d{1,3})(?:\s*[–\-:/]\s*(\d{1,3}))?\s*(?:%\s*)?respectiv\w*/i.exec(s);
+    let shares = named.length > 1 ? statedShares(s) : null;
+    if (resp) {
+      const nums = [resp[1], resp[2], resp[3]].filter(Boolean).map(Number), order = [...new Set(partyHits(s.slice(resp.index + resp[0].length)).map((h) => h.k))];
+      if (order.length === nums.length) { shares = {}; order.forEach((k, n) => { shares[k] = nums[n]; }); }
+    }
+    if (shares) {
+      const sk = Object.keys(shares).sort((x, y) => shares[y] - shares[x]);
+      if (sk.length >= 2 && shares[sk[0]] === shares[sk[1]]) return { party: '', parties: named, how: 'level', why: 'The stated shares are equal (' + sk.map((k) => lbl(k) + ' ' + shares[k] + '%').join(', ') + '), so no single party leads.' };
+      if (sk.length >= 2 || shares[sk[0]] > 50) return { party: sk[0], parties: named, how: 'narrative-lead', why: 'Several parties are named; the shares written in the text (' + sk.map((k) => lbl(k) + ' ' + shares[k] + '%').join(', ') + ') put ' + lbl(sk[0]) + ' ahead.' };
+    }
+    if (named.length === 1) {
+      if (sc[top] <= 0) return { party: '', parties: named, how: 'negated', why: lbl(top) + ' is named but with a negation, so no party is read.' };
+      return { party: top, parties: named, how: 'single', why: '' };
+    }
+    const evenly = (EQUAL.test(s) || /\b(?:both|neck[- ]and[- ]neck|tie[sd]?|evenly)\b|50\s*%\s*\w*\s*(?:and|&)\s*50\s*%|ಎರಡೂ ಪಕ್ಷ|ಸಮ ?ಬಲ/i.test(s)) && cidx < 0;
+    if (!evenly && sc[top] > 0 && (sc[second] <= 0 || sc[top] >= 1.8 * sc[second])) {
+      const pastNames = named.filter((k) => k !== top && (past[k] || neg[k] || sc[k] <= 0)).map(lbl);
+      return { party: top, parties: named, how: 'narrative-lead', why: 'Several parties are named. ' + lbl(top) + ' is read as the lean because the wording favours it' + (pastNames.length ? ', while ' + pastNames.join(' and ') + ' appears only as traditional, earlier or negated' : ' and the others carry less weight') + '.' };
+    }
+    return { party: '', parties: named, how: 'level', why: named.map(lbl).join(' and ') + ' are named with equal weight, so no single party leads.' };
+  }
   function classifyInclination(raw) {
     const s = clean(raw);
     if (!s || isPlaceholder(s)) return { cls: 'MISSING', how: 'blank', parties: [], shares: null, kw: '', why: '' };
@@ -128,7 +207,11 @@
       if (res.cls !== 'UNCLEAR' && kw && kw !== 'MULTI' && kw !== res.cls) res.why = 'The stated percentages point to ' + (PARTY_LBL[res.cls] || 'Multiple parties') + ' but keyword matching alone would have said ' + (PARTY_LBL[kw] || kw) + '.';
       return res;
     }
-    if (base.lean === 'SPLIT') { res.cls = 'MULTI'; res.how = EQUAL.test(s) ? 'equal' : 'multi'; return res; }
+    if (base.lean === 'SPLIT') {
+      const L = leadParty(s);
+      if (L.how === 'narrative-lead' && !EQUAL.test(s)) { res.cls = L.party; res.how = 'narrative'; res.why = L.why; return res; }
+      res.cls = 'MULTI'; res.how = EQUAL.test(s) ? 'equal' : 'multi'; return res;
+    }
     res.cls = base.lean; res.how = base.lead ? 'lead' : 'single';
     if (NEGR.test(s)) res.why = 'The answer names ' + PARTY_LBL[res.cls] + ' but also contains a negation or neutral wording ("not", "no", "neutral"), so it may not mean support.';
     else if (HEDGE.test(s)) res.why = 'The answer names ' + PARTY_LBL[res.cls] + ' with a qualifier such as "some" or "a little", so it may not be the main inclination.';
@@ -199,15 +282,15 @@
     if (/ಮೊದಲ|first/i.test(s)) return 1; if (/ಎರಡನೇ|ಎರಡನೆ|second/i.test(s)) return 2; if (/ಮೂರನೇ|ಮೂರನೆ|third/i.test(s)) return 3;
     return 0;
   }
-  const single = (t) => { const ps = partiesIn(clean(t)); return ps.length === 1 ? ps[0] : ''; };
+  const single = (t) => leadParty(t).party;
   function concludeHab(r, entries) {
     const P3 = () => ({ BJP: 0, INC: 0, JDS: 0 });
     const F = { cps: P3(), parties: P3(), caste: P3(), hotspot: P3() }, ev = [];
     const give = (form, party, pts, label) => { if (!party || !pts) return; F[form][party] += pts; ev.push({ form, party, pts, label }); };
     // CPS: current political scenario / standing, and the local body scenario
-    const ps = classifyInclination(r.cps && r.cps.polScenario), lb = classifyInclination(r.cps && r.cps.localBody);
-    if (['BJP', 'INC', 'JDS'].includes(ps.cls)) give('cps', ps.cls, W.polScenario, 'Current political scenario and standing');
-    if (['BJP', 'INC', 'JDS'].includes(lb.cls)) give('cps', lb.cls, W.localBody, 'Current scenario of the local body');
+    const ps = leadParty(r.cps && r.cps.polScenario), lb = leadParty(r.cps && r.cps.localBody);
+    if (ps.party) give('cps', ps.party, W.polScenario, 'Current political scenario and standing');
+    if (lb.party) give('cps', lb.party, W.localBody, 'Current scenario of the local body');
     // Political Parties: position of each party in the habitation
     [['BJP', 'bjpPos'], ['INC', 'incPos'], ['JDS', 'jdsPos']].forEach(([k, f]) => { const rk = rankOf((r.parties || {})[f]); if (rk === 1) give('parties', k, W.rank1, PARTY_LBL[k] + ' is in 1st position'); else if (rk === 2) give('parties', k, W.rank2, PARTY_LBL[k] + ' is in 2nd position'); });
     // Caste: every caste whose final leaning (own answer + influential castes) is one party
@@ -237,7 +320,7 @@
     const conf = party === 'UNCLEAR' ? 'none' : agree >= 3 && !tie ? 'high' : agree >= 2 ? 'medium' : 'low';
     const sorted = ['BJP', 'INC', 'JDS'].sort((a, b) => total[b] - total[a]);
     return { party, conf, tie, tieBy, agree, forms: hasEv.length, total, F, formTop, ev, margin: total[sorted[0]] - total[sorted[1]],
-      lbParty: ['BJP', 'INC', 'JDS'].includes(lb.cls) ? lb.cls : '', psParty: ['BJP', 'INC', 'JDS'].includes(ps.cls) ? ps.cls : '' };
+      lbParty: lb.party, psParty: ps.party, lbParties: lb.parties, psParties: ps.parties, lbWhy: lb.why, psWhy: ps.why };
   }
   // (re)classify every caste answer of a dataset and give each habitation its concluded inclination. Safe to run on older saved datasets.
   function enrichPolitics(ds) {
@@ -850,7 +933,7 @@
         H.temples, H.festivals, H.apolitical, H.media, H.social, H.ngos, H.assoc, H.unions, H.rwa, C.issues, C.localBody, C.polScenario);
       const notes = ds.issues.filter((i) => i.hab === r.hab && i.sheet === ds.sheets.master && i.sev === 'warn').map((i) => i.msg).join(' | ');
       const cc = r.conc || { total: {}, conf: '' };
-      row.push(PARTY_LBL[r.polCat] || 'Unclear', cc.conf === 'none' ? '' : cc.conf, cc.total.BJP, cc.total.INC, cc.total.JDS, PARTY_LBL[cc.lbParty] || '', PARTY_LBL[cc.psParty] || '', r.pctSum, (C.themes || []).join(', '), notes);
+      row.push(PARTY_LBL[r.polCat] || 'Unclear', cc.conf === 'none' ? '' : cc.conf, cc.total.BJP, cc.total.INC, cc.total.JDS, PARTY_LBL[cc.lbParty] || (cc.lbParties && cc.lbParties.length > 1 ? cc.lbParties.join(' + ') + ' level' : ''), PARTY_LBL[cc.psParty] || (cc.psParties && cc.psParties.length > 1 ? cc.psParties.join(' + ') + ' level' : ''), r.pctSum, (C.themes || []).join(', '), notes);
       aoa.push(row);
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Cleaned Master');
@@ -966,7 +1049,7 @@
     return { errors, warnings };
   }
 
-  const api = { cleanWorkbook, buildExport, classifyLean, classifyInclination, enrichPolitics, politicalAnalysis, entriesOf, concludeHab, influentialCastes, clsText, CLS_LABEL, FLAGS, FORMS, W, POL, canonCaste, pct, phones, text, themesIn, validateWorkbook, validateDataset };
+  const api = { cleanWorkbook, buildExport, classifyLean, classifyInclination, enrichPolitics, politicalAnalysis, entriesOf, concludeHab, influentialCastes, leadParty, clsText, CLS_LABEL, FLAGS, FORMS, W, POL, canonCaste, pct, phones, text, themesIn, validateWorkbook, validateDataset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LSA = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 

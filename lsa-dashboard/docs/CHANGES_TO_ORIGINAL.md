@@ -115,6 +115,15 @@ Neither changes a classification rule or a calculation; both make the merged rec
 * New insights: concluded inclination, a constituency that differs from the overall picture, close calls, and habitations where local body and political
   standing name different parties.
 
+## Fix: "no party read" on local body and political standing text
+* **Cause:** the old reader counted how many parties a sentence names and treated two or more as "Multiple", so a sentence such as "traditionally BJP, but people now vote INC"
+  gave no party at all, although it clearly favours INC.
+* **Now** (`leadParty` in `processing.js`) the wording is weighed, not the names counted: favouring words (inclination, support, vote, strength, now / currently, and the Kannada
+  equivalents) count more; "traditionally / earlier / even though" and the Kannada "…ದ್ದರೂ" ending count less; "weak / setback / anti-incumbency / lost" and "edge over X" count against that party;
+  the part after "but / however / ಆದರೆ" outweighs the part before; written shares ("60% INC, 40% BJP", "50-40-10 respectively to INC, BJP, JD(S)") decide when given.
+* A real tie (50:50, "equal", "both", ಸಮಬಲ) is shown as **"BJP + INC level"**, with the reason in the tooltip. A text that names no party at all is shown as **"no party named"**.
+  The label "no party read" no longer exists. The cleaned Excel carries the same wording. Older uploads are re-read on load, so no re-upload is needed.
+
 ## Not changed, but worth knowing
 * Dates are interpreted in the browser's time zone (see README, Known limitations).
 * `phone-invalid` and similar counters count one per Master row, so a habitation submitted twice with the same bad number counts twice in "fixes applied" (the row-level notes are correct).
