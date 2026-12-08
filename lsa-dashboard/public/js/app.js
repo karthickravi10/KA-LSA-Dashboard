@@ -662,20 +662,33 @@ async function initSync(){
   }catch(e){}
   head();
 }
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// "Sync Google Sheet": starts the GitHub job, then watches it until it ends and loads the new data
 async function syncNow(){
   if(!isAdmin()||uploading||!syncOK)return;
-  uploading=true;const b=$('#sync');b.disabled=true;b.textContent='Syncing…';
+  uploading=true;const b=$('#sync');b.disabled=true;b.textContent='Starting…';
+  const auth=async()=>({authorization:'Bearer '+(await LSABackend.getSession()).access_token});
   try{
-    const s=await LSABackend.getSession();
-    const r=await fetch('/api/sync',{method:'POST',headers:{authorization:'Bearer '+s.access_token}});
+    const r=await fetch('/api/sync',{method:'POST',headers:await auth()});
     let j;try{j=await r.json();}catch(e){j={state:'error',message:'The sync service did not answer ('+r.status+').'};}
-    if(j.state==='published'){
-      const x=await LSABackend.fetchCurrent();$('#layer').innerHTML='';if(x.dataset)setData(x.dataset,x.state);
-      toast(`Synced ${j.records} habitations from the Google Sheet. Data through ${fdl(j.latest)}.`);
-    }else if(j.state==='failed'){
-      modal(`<div class="mhead"><div><h2>Google Sheet not published</h2><div class="sub">${esc(j.sheet||'')}</div></div><button class="btn" data-act="closemodal">Close</button></div><div class="sec" style="background:var(--warnbg)"><h3 style="color:var(--warn)">${esc(j.title||'Sync failed')}</h3><ul class="ulist">${(j.errors||[{msg:j.message}]).map(x=>`<li>${x.sheet?`<b>${esc(x.sheet)}</b>: `:''}${esc(x.msg)}</li>`).join('')}</ul><p class="sub" style="margin:8px 0 0">The dashboard still shows the previous data. Fix the Sheet and press Sync again.</p></div>`);
-    }else if(j.state==='unchanged'){toast('The Google Sheet has not changed since the last sync.');}
-    else toast(j.message||'The Google Sheet could not be synced.');
+    if(j.state==='running'){toast('A sync is already running. Wait about a minute and refresh.');return;}
+    if(j.state!=='started'){toast(j.message||'The Google Sheet sync could not be started.');return;}
+    toast('Sync started. It takes about a minute.');
+    b.textContent='Syncing… about 1 min';
+    const known=new Set(j.known||[]);let run=null;
+    for(let i=0;i<60;i++){                                   // up to about 4 minutes
+      await sleep(4000);
+      try{const g=await fetch('/api/sync',{headers:await auth(),cache:'no-store'}).then(x=>x.json());run=(g.runs||[]).find(x=>!known.has(x.id))||run;}catch(e){}
+      if(run&&run.status==='completed')break;
+    }
+    if(!run||run.status!=='completed'){toast('The sync is taking longer than usual. Refresh the page in a few minutes.');return;}
+    if(run.conclusion==='success'){
+      const x=await LSABackend.fetchCurrent();$('#layer').innerHTML='';
+      if(x.dataset){setData(x.dataset,x.state);toast(`Google Sheet synced: ${x.dataset.records.length} habitations, data through ${fdl(x.dataset.latest)}.`);}
+    }else{
+      let why='';try{const h=(await LSABackend.history(3)).find(u=>/^Google Sheet: /.test(u.original_filename||'')&&u.status==='failed'&&Date.now()-new Date(u.uploaded_at)<15*60000);why=h&&h.error_message||'';}catch(e){}
+      modal(`<div class="mhead"><div><h2>Google Sheet not published</h2></div><button class="btn" data-act="closemodal">Close</button></div><div class="sec" style="background:var(--warnbg)"><h3 style="color:var(--warn)">The sync did not finish</h3>${why?`<p style="margin:0 0 6px">${esc(why)}</p>`:'<p style="margin:0 0 6px">The details are in the job log.</p>'}${run.url?`<p style="margin:0 0 6px"><a href="${esc(run.url)}" target="_blank" rel="noopener noreferrer">Open the job log on GitHub</a></p>`:''}<p class="sub" style="margin:8px 0 0">The dashboard still shows the previous data. Fix the Sheet (or the setting named in the log) and press Sync again.</p></div>`);
+    }
   }catch(e){toast('The Google Sheet could not be synced: '+(e&&e.message?e.message:e));}
   finally{uploading=false;b.disabled=false;b.textContent='Sync Google Sheet';}
 }

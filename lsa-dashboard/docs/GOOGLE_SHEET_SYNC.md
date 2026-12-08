@@ -1,75 +1,69 @@
-# Live data from the Google Sheet
+# Google Sheet -> dashboard, on demand
 
-The dashboard can read the field team's Google Sheet by itself, every 30 minutes (GitHub Actions) or 15 minutes (Worker), and publish it exactly as if an administrator had uploaded the Excel.
-The manual **Upload today's Excel** button keeps working; use it whenever you like.
+An administrator presses **Sync Google Sheet** in the dashboard whenever the Sheet has been updated (for example two or three times a day).
+About a minute later the new data is live. Nothing runs on a schedule, so it uses almost none of GitHub's free minutes and nothing on Cloudflare's paid plan.
+The **Upload today's Excel** button keeps working as before.
 
 ```
-Google Sheet ──(shared as Viewer with a service account)──▶ sync job ──▶ same cleaning code as an upload ──▶ Supabase ──▶ dashboard
+[Sync Google Sheet] -> Cloudflare /api/sync (administrators only) -> starts the GitHub Actions workflow
+   -> reads the Google Sheet through a service account -> same cleaning code as an upload -> Supabase -> dashboard refreshes
 ```
 
-* It is the **same Sheet** the team already fills in. No second sheet, no copy, nothing to maintain.
-* The Sheet must have the same tabs and column headings as the Excel workbook you upload today (Master, Top 30 Habitations, Caste Demographics & Dynamics, Political Parties, Hotspot & Influencer Details, CPS & Admin Issues). Extra tabs such as "Copy of Master" are ignored, as before.
-* Nothing is published unless the Sheet passes the same checks as an upload. If someone breaks a heading, the dashboard keeps showing the previous data, and **Upload history** shows a failed row saying what to fix.
-* If the Sheet has not been edited since the last sync, the job stops after one small Google call. Nothing is downloaded or published.
-* Safety: the site never gets a Google key or a database master key. The job signs in to Supabase as one dedicated **administrator account** and uses the normal database rules. Remove its access at any time with `select public.grant_role('sync@your-org.org','pending');`.
+* The same Sheet the team already fills in. It needs the same tabs and column headings as the Excel workbook (Master, Top 30 Habitations, Caste Demographics & Dynamics, Political Parties, Hotspot & Influencer Details, CPS & Admin Issues).
+* A button press always publishes the Sheet as it is at that moment.
+* If the Sheet breaks the format, nothing is published and the previous data stays live. The dashboard shows what is wrong, and **Upload history** has a failed row.
+* No Google key or database master key is ever in the website. Google's key lives only in GitHub secrets. GitHub's token lives only in a Cloudflare secret. The database login used by the job is a normal administrator account.
+* You can also start it without the dashboard: GitHub > Actions > Sync Google Sheet > Run workflow.
 
-## One-time set-up (about 20 minutes)
+## One-time set-up
 
 ### 1. Google: a service account that may read the Sheet
-1. Open <https://console.cloud.google.com> with the organisation account → create a project (for example `lsa-dashboard`).
-2. **APIs & Services → Library →** search **Google Drive API → Enable**.
-3. **IAM & Admin → Service Accounts → Create service account** (name `lsa-sheet-reader`; no roles needed). Open it → **Keys → Add key → Create new key → JSON**. A `.json` file downloads. Treat it like a password.
-4. Copy the service account's e-mail address (it looks like `lsa-sheet-reader@lsa-dashboard.iam.gserviceaccount.com`).
-5. Open the Google Sheet → **Share** → paste that e-mail → role **Viewer** → untick "Notify" → Share.
-6. Note the **Sheet ID**: in the Sheet's address `https://docs.google.com/spreadsheets/d/<THIS PART>/edit` it is the long text between `/d/` and `/edit`.
-
-If your Workspace blocks this: key creation can be disabled by an organisation policy (`iam.disableServiceAccountKeyCreation`), and Drive sharing outside the domain can be restricted. Ask the Workspace administrator to allow it for this project, or to allow sharing with `iam.gserviceaccount.com`. If they will not, use the Apps Script alternative described in the earlier discussion.
+1. <https://console.cloud.google.com> (organisation account) > create a project, for example `lsa-dashboard`.
+2. **APIs & Services > Library** > **Google Drive API** > **Enable**.
+3. **IAM & Admin > Service Accounts > Create service account** (`lsa-sheet-reader`, no roles). Open it > **Keys > Add key > Create new key > JSON**. Keep the downloaded file private.
+4. Copy the service account's e-mail address (`...@...iam.gserviceaccount.com`). Share the Google Sheet with it as **Viewer**.
+5. Sheet ID: in the address `https://docs.google.com/spreadsheets/d/<ID>/edit` it is the text between `/d/` and `/edit`.
 
 ### 2. Supabase: the sync login
-1. **Authentication → Users → Add user → Create new user**: an e-mail you control (for example `lsa-sync@your-org.org`), a long random password, tick **Auto Confirm User**.
-2. **SQL Editor**, run (with that e-mail): `select public.grant_role('lsa-sync@your-org.org', 'admin');`
+1. **Authentication > Users > Add user > Create new user** with an e-mail you control and a long random password. Tick **Auto Confirm User**.
+2. SQL Editor: `select public.grant_role('that-email', 'admin');`
 
-### 3. Choose where the job runs
+### 3. GitHub: the job
+1. Repository **Settings > Secrets and variables > Actions**, add six secrets: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_SERVICE_ACCOUNT` (the whole contents of the JSON file), `GOOGLE_SHEET_ID`, `SYNC_EMAIL`, `SYNC_PASSWORD`.
+2. `.github/workflows/sheet-sync.yml` is in the repository root. If the project sits in a sub-folder (for example `lsa-dashboard`), keep the `working-directory: lsa-dashboard` lines; if the project is at the top of the repository, delete those three lines.
+3. Test once: **Actions > Sync Google Sheet > Run workflow**. A green run ending in "Published N habitations" means Google, Supabase and the secrets are right.
 
-| | A. Cloudflare Worker | B. GitHub Actions |
-|---|---|---|
-| Cost | needs **Workers Paid** (about US$5 a month): reading the workbook uses about 1 second of CPU, the free plan allows 10 ms | free |
-| "Sync Google Sheet" button in the dashboard | yes | no (use *Actions → Sync Google Sheet → Run workflow*) |
-| Runs | every 15 minutes | every 30 minutes (GitHub may start it a few minutes late) |
+### 4. The dashboard button
+1. GitHub > your profile picture > **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**.
+   * Name `lsa-dashboard-sync`; Expiration: 1 year (put a reminder in your calendar to renew it).
+   * **Repository access: Only select repositories** > this repository.
+   * **Permissions > Repository permissions > Actions: Read and write.** Nothing else.
+   * Generate, and copy the token (it starts with `github_pat_`). It is shown once.
+2. Cloudflare > Workers & Pages > the project > **Settings > Variables and secrets > Add**:
+   * `GITHUB_TOKEN`, type **Secret**: the token
+   * `GITHUB_REPO`, type **Text**: `owner/name`, for example `karthickravi10/KA-LSA-Dashboard`
+   * optional: `GITHUB_REF` (branch, default `main`), `GITHUB_WORKFLOW` (default `sheet-sync.yml`)
+3. Deploy the new version (commit to GitHub, or Deployments > Retry). Sign in as an administrator: **Sync Google Sheet** appears next to *Upload today's Excel*. Until both settings exist the button is hidden.
 
-You can use only one. Do not set both up.
+## Daily use
+1. Update the Sheet. Google saves it by itself.
+2. In the dashboard press **Sync Google Sheet**. The button shows "Syncing... about 1 min".
+3. When it finishes the dashboard reloads with the new data and shows "Google Sheet synced: N habitations, data through ...". Other people who have the dashboard open get the new data by themselves.
+4. If it fails, a window explains why and links to the job log. The previous data stays live.
 
-#### A. Cloudflare Worker (files are in `src/`; `wrangler.toml` ships WITHOUT it, so first put the Worker lines back as described in its comments)
-0. Edit `wrangler.toml`: add `main = "src/worker.js"` and `compatibility_flags = ["nodejs_compat"]` at the top, `binding = "ASSETS"` and `run_worker_first = ["/api/*"]` under `[assets]`, and a `[triggers]` section with `crons = ["*/15 * * * *"]`.
-1. Cloudflare → Workers & Pages → your project → **Settings → Variables and secrets** (the *runtime* ones, not the build ones) → add:
-   * `GOOGLE_SERVICE_ACCOUNT` (type **Secret**): paste the **whole contents** of the downloaded `.json` file
-   * `GOOGLE_SHEET_ID` (Text): the Sheet ID
-   * `SYNC_EMAIL` (Text): the sync e-mail from step 2
-   * `SYNC_PASSWORD` (**Secret**): its password
-2. Deploy again (push to GitHub, or *Deployments → Retry*). The schedule starts by itself.
-3. Sign in as an administrator: a **Sync Google Sheet** button appears next to *Upload today's Excel*. It only appears once the four settings above are in place.
+## Messages
+* *Not set up: GITHUB_TOKEN, GITHUB_REPO*: the Cloudflare settings in step 4 are missing (the button is hidden in that case).
+* *GitHub refused the token*: the token expired, belongs to another repository, or lacks "Actions: Read and write".
+* *GitHub could not find the repository or the workflow*: check `GITHUB_REPO`, and that `.github/workflows/sheet-sync.yml` is on the branch.
+* *A sync is already running*: wait a minute; only one runs at a time.
+* In the job log (GitHub > Actions):
+  * *Not configured. Missing: ...*: a GitHub secret is missing or misspelled.
+  * *cannot open this Google Sheet*: the Sheet is not shared with the service account, or the Sheet ID is wrong.
+  * *Google refused the service account*: the Drive API is not enabled or the key is wrong.
+  * *sync login could not sign in* / *not an Administrator*: step 2.
+  * *Sheet not found / column missing*: a tab or heading in the Sheet was renamed.
 
-#### B. GitHub Actions (free): `.github/workflows/sheet-sync.yml`
-1. Nothing to change in `wrangler.toml`: it ships without the Worker.
-2. GitHub → repository → **Settings → Secrets and variables → Actions → New repository secret**, add all six:
-   `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the same two values the site is built with), `GOOGLE_SERVICE_ACCOUNT`, `GOOGLE_SHEET_ID`, `SYNC_EMAIL`, `SYNC_PASSWORD`.
-3. **Actions → Sync Google Sheet → Run workflow** once to test. A green run with "Published N habitations" means it works. A red run shows the reason, and GitHub e-mails the repository owner.
-
-GitHub notes: a private repository gets 2,000 free Actions minutes a month; one run takes about a minute, so every 30 minutes (about 1,440 minutes) fits. GitHub switches scheduled workflows off after 60 days without any commit in the repository: open **Actions** and press **Enable workflow** if that ever happens.
-
-## Reading the results
-* **Header / data through** shows `Google Sheet: <Sheet name>` as the source after a sync.
-* **Upload history** lists every sync (and every failed one) with the sync login's e-mail.
-* The first run after set-up always publishes. Later runs publish only when the Sheet changed.
-* Common messages:
-  * *cannot open this Google Sheet*: the Sheet is not shared with the service account e-mail, or the Sheet ID is wrong.
-  * *Google refused the service account*: the Drive API is not enabled, or the key was deleted.
-  * *sync login could not sign in*: wrong `SYNC_EMAIL` / `SYNC_PASSWORD`, or the user is not confirmed.
-  * *sync login is not an Administrator*: run the `grant_role` line from step 2.
-  * *Sheet not found / column missing*: someone renamed a tab or heading in the Sheet.
-* Google can export a Sheet of up to 10 MB. The present data is about 0.5 MB.
-
-## Running it by hand
+## Running it from a computer
 ```
-SUPABASE_URL=… SUPABASE_ANON_KEY=… GOOGLE_SERVICE_ACCOUNT="$(cat key.json)" GOOGLE_SHEET_ID=… SYNC_EMAIL=… SYNC_PASSWORD=… FORCE=1 node scripts/sync-sheet.mjs
+SUPABASE_URL=... SUPABASE_ANON_KEY=... GOOGLE_SERVICE_ACCOUNT="$(cat key.json)" GOOGLE_SHEET_ID=... SYNC_EMAIL=... SYNC_PASSWORD=... FORCE=1 node scripts/sync-sheet.mjs
 ```

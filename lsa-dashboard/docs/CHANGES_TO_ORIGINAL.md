@@ -124,11 +124,10 @@ Neither changes a classification rule or a calculation; both make the merged rec
 * A real tie (50:50, "equal", "both", ಸಮಬಲ) is shown as **"BJP + INC level"**, with the reason in the tooltip. A text that names no party at all is shown as **"no party named"**.
   The label "no party read" no longer exists. The cleaned Excel carries the same wording. Older uploads are re-read on load, so no re-upload is needed.
 
-## Added: live data from the Google Sheet
-* New `sync/sheet-sync.mjs` (service-account sign-in to Google, export of the Sheet as Excel, the same `validateWorkbook` / `cleanWorkbook` / `validateDataset` code as a manual upload, then the same tables and `publish_upload()`),
-  `src/worker.js` (schedule + `/api/sync`), `scripts/sync-sheet.mjs` and `.github/workflows/sheet-sync.yml` (free scheduler).
-* The job signs in as a dedicated administrator account, so there is still no service-role key anywhere; `supabase/schema.sql` is unchanged.
-* A "Sync Google Sheet" button appears for administrators only when the Worker is deployed and configured.
+## Added: "Sync Google Sheet" (on demand)
+* `sync/sheet-sync.mjs` + `scripts/sync-sheet.mjs` + `.github/workflows/sheet-sync.yml`: a GitHub Actions job reads the Google Sheet through a service account, runs the same `validateWorkbook` / `cleanWorkbook` / `validateDataset` code as a manual upload, and publishes through the same tables and `publish_upload()` as a dedicated administrator account. No service-role key anywhere; `supabase/schema.sql` is unchanged.
+* `src/worker.js` (+ `wrangler.toml`): a very small Worker. `/api/sync` is administrators-only; it starts that workflow and reports the run. Everything else is still static.
+* The dashboard shows a **Sync Google Sheet** button to administrators, only when the Worker is configured; it follows the run and reloads the data. No schedule.
 * Details and set-up: `docs/GOOGLE_SHEET_SYNC.md`.
 
 ## Not changed, but worth knowing

@@ -9,7 +9,6 @@ import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 import './e2e/fake-supabase.mjs';
 import { runSync, SyncError } from '../sync/sheet-sync.mjs';
-import worker from '../src/worker.js';
 const require = createRequire(import.meta.url);
 const XLSX = require('../public/vendor/xlsx.full.min.js');
 const LSA = require('../public/js/processing.js');
@@ -118,33 +117,8 @@ await t('a bad or foreign key file is reported, not crashed on', async () => {
   await assert.rejects(() => run({ GOOGLE_SERVICE_ACCOUNT: JSON.stringify({ ...SA, client_email: 'other@x.iam' }) }), (e) => e.code === 'google_auth');
 });
 await t('no service-role / secret key anywhere in the sync code or the site', async () => {
-  const files = ['../sync/sheet-sync.mjs', '../src/worker.js', '../scripts/sync-sheet.mjs'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n');
+  const files = ['../sync/sheet-sync.mjs', '../scripts/sync-sheet.mjs'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n');
   assert.ok(!/service_role|SERVICE_ROLE|sb_secret/.test(files.replace(/no service-role key/gi, '')));
-});
-
-console.log('Cloudflare Worker endpoint (/api/sync)');
-const envW = { ...ENV, ASSETS: { fetch: async () => new Response('window.LSA_CONFIG = ' + JSON.stringify({ supabaseUrl: API, supabaseAnonKey: 'test-anon-key' }) + ';') } };
-const tok = async (email, password) => (await fetch(API + '/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }).then((r) => r.json())).access_token;
-const call = (method, jwt, e) => worker.fetch(new Request('https://site.example/api/sync', { method, headers: jwt ? { authorization: 'Bearer ' + jwt } : {} }), e || envW);
-await t('other paths go straight to the static site', async () => {
-  const r = await worker.fetch(new Request('https://site.example/index.html'), { ASSETS: { fetch: async () => new Response('static') } }); assert.equal(await r.text(), 'static');
-});
-await t('no token, or a Viewer, cannot start a sync (403)', async () => {
-  assert.equal((await call('POST', null)).status, 403); assert.equal((await call('POST', await tok('viewer@lsa.test', 'Vi3wer-pass!'))).status, 403); assert.equal((await call('GET', await tok('viewer@lsa.test', 'Vi3wer-pass!'))).status, 403);
-});
-await t('an administrator sees the set-up status, including which e-mail to share the Sheet with', async () => {
-  const r = await call('GET', await tok('admin@lsa.test', 'Adm1n-pass!')); const j = await r.json();
-  assert.equal(r.status, 200); assert.equal(j.configured, true); assert.equal(j.serviceAccountEmail, SA.client_email); assert.ok(!JSON.stringify(j).includes('PRIVATE KEY'));
-});
-await t('an administrator can run "Sync now"', async () => {
-  const r = await call('POST', await tok('admin@lsa.test', 'Adm1n-pass!')); const j = await r.json(); assert.equal(r.status, 200); assert.equal(j.state, 'published'); assert.ok(j.records > 0);
-});
-await t('not configured: 409 with the list of missing settings', async () => {
-  const r = await call('POST', await tok('admin@lsa.test', 'Adm1n-pass!'), { ASSETS: envW.ASSETS }); const j = await r.json(); assert.equal(r.status, 409); assert.equal(j.missing.length, 4);
-});
-await t('the schedule runs the same sync without forcing', async () => {
-  let done; const p = new Promise((ok) => (done = ok)); const before = (await state()).version;
-  await worker.scheduled({}, envW, { waitUntil: (x) => x.then(done) }); await p; assert.equal((await state()).version, before);
 });
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

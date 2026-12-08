@@ -39,7 +39,7 @@ lsa-dashboard/
 ├── supabase/schema.sql         tables, RLS policies, publish function, storage bucket, realtime. Run once.
 ├── scripts/build.mjs           build step: copies public/ to dist/ and writes config.js from env vars
 ├── sync/sheet-sync.mjs         Google Sheet -> dashboard sync (shared code); see docs/GOOGLE_SHEET_SYNC.md
-├── src/worker.js               optional Cloudflare Worker (paid plan): /api/sync button and schedule; not used by default
+├── src/worker.js               tiny Cloudflare Worker for the "Sync Google Sheet" button (/api/sync starts the GitHub job)
 ├── scripts/sync-sheet.mjs      the same sync from Node; used by .github/workflows/sheet-sync.yml (free scheduler)
 ├── wrangler.toml               Cloudflare deploy settings (assets directory = dist, Worker, schedule)
 ├── .env.example                the two variables to set
@@ -122,8 +122,8 @@ part-way, the upload is marked **failed** in the history and the previous data s
 happens in a single database transaction (`publish_upload`).
 
 ### Live data from the Google Sheet (optional)
-Instead of uploading the Excel by hand, the dashboard can read the team's Google Sheet every 30 minutes and publish it the same way.
-Set-up and the two ways to run it (Cloudflare Worker, or free GitHub Actions) are in **docs/GOOGLE_SHEET_SYNC.md**.
+Instead of uploading the Excel by hand, an administrator can press **Sync Google Sheet**: the team's Google Sheet is read and published the same way, about a minute later.
+It runs only when pressed (free GitHub Actions + the free Cloudflare plan). Set-up is in **docs/GOOGLE_SHEET_SYNC.md**.
 
 ## 5. Give people access
 For each person: create the user (Authentication → Users → Add user, *Auto Confirm User* ticked), then in the SQL editor:
@@ -157,7 +157,7 @@ To see who has what: `select email, role from public.profiles order by role, ema
 |---|---|---|
 | Data pipeline (110 checks) | `npm test` | sheet detection, validation messages, Kannada text, dates, duplicate merge, spelling match, coverage across the four forms, AC totals, percentages, caste names, party lean, phones, themes, JSON round trip, cleaned-Excel export; run under several time zones |
 | Database (55 checks) | `tests/sql/reset-db.sh` then `tests/sql/rls_test.sh` (needs a local Postgres) | roles, Row Level Security for anon / pending / viewer / admin, publish and rollback behaviour, retention, stale-upload cleanup, storage bucket policy |
-| Google Sheet sync (22 checks) | `node tests/sync.test.mjs` (needs Postgres, as below) | fake Google + real schema/RLS: service-account sign-in, publish, unchanged skip, force, edit, failed Sheet keeps old data, no access, wrong password, non-admin, Worker endpoint and schedule |
+| Google Sheet sync (16 checks) and button Worker (9 checks) | `node tests/sync.test.mjs`, `node tests/worker.test.mjs` (need Postgres, as below) | fake Google / GitHub + real schema/RLS: service-account sign-in, publish, unchanged skip, force, failed Sheet keeps old data, no access, wrong password, non-admin; /api/sync admin-only, starts the workflow, no double start, clear GitHub errors |
 | End to end (53 checks) | `tests/e2e/e2e.test.mjs` (needs Chrome and Postgres; see header of the file) | real Chrome → real supabase-js → real Postgres schema: sign-in, upload, all the tabs, Kannada rendering, second browser as viewer, permissions, refresh after new upload, failed-upload safety, download, CSP |
 
 `tests/make-fixtures.mjs` builds the synthetic workbooks used by the tests (messy on purpose: Kannada and English, fractions,

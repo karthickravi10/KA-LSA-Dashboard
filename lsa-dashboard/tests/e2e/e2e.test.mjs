@@ -400,26 +400,27 @@ await ck('sign out returns to the sign-in form and clears the data from the page
   await viewer.click('#out'); await waitFor(viewer, () => document.querySelector('#loginform')); eq(await visible(viewer, '#tabs'), false); not(await T(viewer, 'body'), /Hosahalli/);
 });
 console.log('google sheet sync button');
-await ck('without the sync service the button stays hidden; with it the administrator can run "Sync now"; a viewer never sees it', async () => {
+await ck('without the sync service the button stays hidden; with it the administrator can start a sync and sees the outcome; a viewer never sees it', async () => {
   eq(await visible(admin, '#sync'), false, 'hidden when /api/sync does not exist');
   eq(await visible(viewer, '#sync'), false);
   const c = await browser.createBrowserContext(); const p = await newPage(c, 'sync');
-  let posts = 0, mode = 'failed';
+  let posts = 0, outcome = 'failure', started = false;
   await p.setRequestInterception(true);
   p.on('request', (r) => {
     if (!/\/api\/sync$/.test(r.url())) return r.continue();
+    const ok = (o) => r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
     if (!/Bearer .+/.test(r.headers().authorization || '')) return r.respond({ status: 403, contentType: 'application/json', body: '{"state":"error"}' });
-    if (r.method() === 'GET') return r.respond({ status: 200, contentType: 'application/json', body: '{"state":"ok","configured":true}' });
-    posts++; r.respond({ status: 200, contentType: 'application/json', body: mode === 'failed'
-      ? JSON.stringify({ state: 'failed', sheet: 'KA LSA', title: 'The Google Sheet cannot be published until these are fixed', errors: [{ sheet: 'Political Parties', msg: 'Sheet not found.' }] })
-      : JSON.stringify({ state: 'unchanged', sheet: 'KA LSA' }) });
+    if (r.method() === 'POST') { posts++; started = true; return ok({ state: 'started', known: [5] }); }
+    ok({ state: 'ok', configured: true, runs: started ? [{ id: 6, status: 'completed', conclusion: outcome, url: 'https://github.com/o/r/actions/runs/6' }, { id: 5, status: 'completed', conclusion: 'success' }] : [{ id: 5, status: 'completed', conclusion: 'success' }] });
   });
   await login(p, 'admin@lsa.test', 'Adm1n-pass!'); await waitMain(p, /Overview|habitations|Master/i);
   await waitFor(p, () => !document.querySelector('#sync').hidden);
   has(await T(p, '#sync'), /Sync Google Sheet/);
-  await p.click('#sync'); await waitModal(p, /Google Sheet not published/); has(await T(p, '#modal'), /Political Parties.*Sheet not found/); has(await T(p, '#modal'), /previous data/);
-  await p.click('#modal [data-act=closemodal]'); mode = 'unchanged'; await p.click('#sync'); await waitFor(p, () => /not changed/.test(document.querySelector('#toast') ? document.querySelector('#toast').textContent : ''));
-  eq(posts, 2); await c.close();
+  await p.click('#sync'); await waitModal(p, /Google Sheet not published/); has(await T(p, '#modal'), /previous data/); has(await T(p, '#modal'), /Open the job log on GitHub/);
+  eq(await p.$eval('#modal a', (e) => e.getAttribute('rel')), 'noopener noreferrer');
+  await p.click('#modal [data-act=closemodal]'); started = false; outcome = 'success'; await p.click('#sync');
+  await waitFor(p, () => /Google Sheet synced/.test(document.querySelector('#toast') ? document.querySelector('#toast').textContent : ''), null, 20000);
+  eq(posts, 2); eq(await p.$eval('#sync', (e) => e.disabled), false); await c.close();
 });
 await ck('no Content-Security-Policy violations in any page; no uncaught errors', async () => {
   const v = [...await admin.evaluate(() => window.__csp), ...await viewer.evaluate(() => window.__csp)];
