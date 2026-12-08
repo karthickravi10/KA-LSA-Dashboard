@@ -1,0 +1,37 @@
+# Free scheduler for the Google Sheet sync (use this OR the Cloudflare Worker cron, not both).
+# Repository > Settings > Secrets and variables > Actions: add the secrets listed below.
+name: Sync Google Sheet
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'     # every 30 minutes (GitHub may start it a few minutes late)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Publish even if the Sheet has not changed'
+        type: boolean
+        default: false
+
+concurrency:
+  group: sheet-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Sync
+        run: node scripts/sync-sheet.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          SYNC_EMAIL: ${{ secrets.SYNC_EMAIL }}
+          SYNC_PASSWORD: ${{ secrets.SYNC_PASSWORD }}
+          FORCE: ${{ inputs.force && '1' || '' }}
